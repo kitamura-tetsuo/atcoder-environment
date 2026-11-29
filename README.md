@@ -13,7 +13,8 @@ PythonでAtCoderに取り組むための、問題準備・サンプル実行・�
 | 配列・木の問題用フォルダー作成 | `ac new` |
 | 問題URLから作業フォルダーとサンプルを準備 | `ac prepare` / online-judge-tools |
 | 対応する問題の制約を取り込み、生成器を作成 | `ac prepare` / `ac constraints` |
-| サンプル・保存した回帰テストの実行 | `ac test` |
+| AHC公式ツールの取得・ビルド、入力生成・得点評価 | `ac prepare` / `ac stress` / `ac bench` |
+| 固定入力セットの評価・MLflowでの実験管理 | `ac test`（回帰テスト追加は `--regression`） |
 | 境界ケース・ランダム入力を愚直解と比較 | `ac stress` / Hypothesis |
 | 入力の制約を保ちながら反例を縮小 | `ac stress` の標準動作 |
 | 入力・期待値・標準出力・stderr・判定・時間を保存 | `.ac/runs/` |
@@ -26,7 +27,7 @@ PythonでAtCoderに取り組むための、問題準備・サンプル実行・�
 | 木・乱数用の追加ヘルパー | CYaRon / onlinejudge_random |
 | 提出 | `ac submit` / ojの対話的な確認付き |
 
-実行時に生成AIを呼ぶ機能はありません。問題固有の解答と正しい愚直解は自分で記述します。入力制約は対応する形式または確認済みの問題なら自動で取り込み、未対応の場合は手動で記述します。AHCでは公式生成済み入力を利用できます。
+実行時に生成AIを呼ぶ機能はありません。問題固有の解答と正しい愚直解は自分で記述します。入力制約は対応する形式または確認済みの問題なら自動で取り込み、未対応の場合は手動で記述します。AHCでは公式の生成器・採点器・対話テスターを利用し、得点と実行時間を確認できます。
 
 ## AtCoderのPython環境に合わせる
 
@@ -188,9 +189,9 @@ AtCoderのサンプルと、対応する入力制約も取得する場合：
 | `atcoder.toml` | 実行コマンド、時間制限、比較方法など |
 | `test/*.in`, `test/*.out` | サンプルと回帰テスト |
 
-標準の配列テンプレートでは `ac prepare` が制約の取り込みも試みます。対応形式は後述の「制約の自動取り込み」の範囲に限り、**未対応の条件を読み飛ばして成功扱いにはしません**。未対応ならサンプルを残して終了コード2になり、初期の `cases.py` を対象問題に合わせて編集する必要があります。サンプルだけ取得する場合は `--no-constraints`、木の例を使う場合は `--template tree` を指定してください。未実装の `main.py` / `brute.py` は `NotImplementedError` を出します。
+標準の配列テンプレートでは `ac prepare` が制約の取り込みも試みます。対応形式は後述の「制約の自動取り込み」の範囲に限り、**未対応の条件を読み飛ばして成功扱いにはしません**。未対応ならサンプルを残して終了コード2になり、`cases.py` に生成される問題別の設定欄と TODO を完成させる必要があります。サンプルだけ取得する場合は `--no-constraints`、木の例を使う場合は `--template tree` を指定してください。未実装の `main.py` / `brute.py` は `NotImplementedError` を出します。
 
-**初期の配列・木の `cases.py` をそのまま使った `ac stress` / `ac bench` は、実行前にエラーになります。** 古い版で作った作業フォルダーも対象です。制約の自動取り込みに失敗した後、例の整数配列を別形式の問題に入力してしまうことを防ぎます。`ac constraints <問題URL>` で対応する生成器を作るか、`cases.py` の入力形式・範囲を問題に合わせて実装してください。コメントや空白だけの変更では設定済みとはみなしません。サンプルを使う `ac test` は生成器の設定前でも実行できます。
+**初期の配列・木の `cases.py` をそのまま使った `ac stress` / `ac bench` は、実行前にエラーになります。** 古い版で作った作業フォルダーも対象です。制約の自動取り込みに失敗した後、例の整数配列を別形式の問題に入力してしまうことを防ぎます。`ac constraints <問題URL>` で対応する生成器を作るか、`cases.py` の入力形式・範囲を問題に合わせて実装してください。コメントや空白だけの変更では設定済みとはみなしません。サンプルだけを使う `ac test` は生成器の設定前でも実行できます。`ac test --gen N` は設定済みの生成器と参照解が必要です。
 
 ### 制約の自動取り込み：ABC485 Cの例
 
@@ -330,11 +331,47 @@ max_size = 30
 
 構造化モデルの設定では `[size]` が主サイズと刻み幅、`[structured]` が入力生成の手順、`[testing]` が小規模テスト上限です。主サイズ以外の変数も制約に従って生成します。境界値、反復、偏り、乱数、木の形状などの代表的な分布を検査できます。任意の有効入力をすべて生成できる保証ではありません。サイズの範囲外指定では、構造を壊さず緩和できる独立した上限のみを緩和し、依存関係や刻み幅を破る指定は拒否します。
 
-自動取り込みに失敗した場合、ログと `report.json` の `manual_edits` に、対象の `cases.py` のパス、問題の実際の入力形式、公式制約の全項目、編集する関数名と役割を表示します。未対応の条件は読み飛ばさず、設定済みの生成器がない場合は `strategy()`、`serialize(case)`、`edge_cases()`、`benchmark_case(size, seed)` を問題に合わせて記述してください。分布を増やすには `benchmark_patterns(size)`、縮小するには `benchmark_strategy(max_size, seed, pattern=...)` も実装します。
+#### `cases.py` から設定箇所を確認する
+
+取り込みの成否にかかわらず、`cases.py` の先頭に問題固有のガイドを出力します。入力形式、変数名・配列の長さ、変数ごとに対応する公式制約、実際の編集先を確認できます。全体条件や変数間の条件も含め、公式制約は `[C1]`、`[C2]` の番号付きで全文を残します。
+
+例えば `N` の後に `N` 行の `L_i P_i` が続く問題なら、次の対応がファイル内に現れます。
+
+| 入力変数 | 公式制約 | 生成に必要な設定 |
+| --- | --- | --- |
+| `N` | `1 <= N <= 6000` | 行数の上下限 |
+| `L_i` | `1 <= L_i <= 10^9` | 各行の1列目の上下限、要素数 `N` |
+| `P_i` | `1 <= P_i <= 10^9` | 各行の2列目の上下限、要素数 `N` |
+| 小規模テスト上限 | 公式制約とは別のローカル設定 | 総当たり用の件数上限（初期値 `30`） |
+
+**自動解析が成功した場合**、ガイドには `constraints.toml` の該当セクション・キーを表示します。設定の実体は従来どおり `constraints.toml` にあり、`cases.py` のコメント内の数値を書き換えても設定値は変わりません。構造化モデルの `[structured].steps` は変数名と上下限を読みやすい複数行 JSON で保存します。主サイズの範囲を変えるときは `[size]` と、ガイドに示す生成手順内の同名変数を揃えてください。小規模テストだけ軽くする場合は `[testing] max_size` を変更します。
+
+**自動解析が未対応の場合**、未編集の配列・木のサンプルは、問題別の編集用雛形に置き換わります。
+
+```python
+# N: C1
+# L_i: C2
+# P_i: C3
+PARAMETERS = {
+    "N": {"min": 1, "max": 6000},
+    "L": {"min": 1, "max": 1000000000},
+    "P": {"min": 1, "max": 1000000000},
+}
+
+# This local cap is separate from the official bounds.
+STRESS_MAX_SIZE = 30
+CASES_CONFIGURED = False
+```
+
+安全に読み取れた定数の上下限だけを事前入力し、不明な値は `None` にします。`integer_bounds("L")` / `integer_strategy("L")` はこの設定を参照します。`None` は「無制限」ではなく、問題文を確認して実装すべき値です。文字列・依存する上下限・総和条件などは、先頭の公式制約と未解釈の条件を見て生成処理に反映してください。
+
+`strategy()`、`serialize(case)`、`edge_cases()`、`benchmark_case(size, seed)` には、それぞれ何を実装するかの TODO が入ります。全条件と必須関数の実装を確認してから `CASES_CONFIGURED = True` に変更してください。`False` の間は、`ac stress` / `ac bench` は解答プログラムを実行する前に停止します。分布を増やすには `benchmark_patterns(size)`、縮小するには `benchmark_strategy(max_size, seed, pattern=...)` も実装します。
+
+既に手で変更した生成器は、実装を保持して先頭のガイドだけを追加・更新します。再実行してもガイドは重複しません。未対応条件が追加された場合、変更のない自動生成バインディングは未設定の雛形へ戻し、古い制約のまま試験を続けることを防ぎます。既存の `constraints.toml` は保持します。このファイルがある場合、手動生成器に切り替えた後も `ac bench` の自動サイズ選択にはその範囲が使われるため、サイズ設定も確認・更新してください。`--sizes` で測定サイズを明示することもできます。ログと `report.json` の `manual_edits` にも、編集ファイル、入力形式、公式制約、変数別の対応表、必要な関数を保存します。
 
 解析には英語版の問題文を使用します。任意の問題文を理解する機能ではなく、入力形式とConstraints欄の対応済み条件を変換する処理です。問題文の別の場所に条件がある場合も含め、生成した設定は確認してください。
 
-`ac constraints` は解析に成功すると `constraints.toml` と `cases.py` を上書き更新します。解析元HTML、認識した条件、未解釈の条件、依存バージョンは `.ac/constraints/<ID>/report.json` と同じフォルダーに保存します。未解釈の条件があれば終了コード2となり、生成器は更新しません。
+`ac constraints` は解析に成功すると `constraints.toml` と `cases.py` を上書き更新します。解析元HTML、認識した条件、未解釈の条件、依存バージョンは `.ac/constraints/<ID>/report.json` と同じフォルダーに保存します。未解釈の条件があれば終了コード2となり、実行可能な生成器の代わりに上記の問題別ガイド・未設定雛形を作成します。
 
 英語版ページをHTMLとして保存しておけば、通信せず再解析できます。
 
@@ -342,27 +379,104 @@ max_size = 30
  ac constraints https://atcoder.jp/contests/abc485/tasks/abc485_c --html saved-task.html
 ```
 
-### AHCの公式入力を取り込む
+### AHCの公式ローカルツールを使う
 
-AHC065〜AHC074の各問題の公式ローカルツールZIPには、公式生成器で生成済みの入力が100件ずつ含まれます。`ac prepare` または `ac constraints` は、英語問題文の公式リンクからZIPを取得し、入力を取り込みます。システムテスト用の空のA-Finalページは元のA問題へ解決します。
-
-```bash
-ac prepare https://atcoder.jp/contests/ahc070/tasks/ahc070_a
-ac constraints https://atcoder.jp/contests/ahc070/tasks/ahc070_a
-ac bench https://atcoder.jp/contests/ahc070/tasks/ahc070_a --sizes 1,2,3 --repeat 1
-```
-
-AHCでは `--sizes` は入力の1始まりの番号（1〜100）です。省略時は全件を測ります。入力は `.ac/official-inputs/`、元のZIPも `.ac/` に保存され、ダウンロードしたプログラムを自動実行しません。公式ツールに含まれるRust生成器を手動で使うこともできます。保存済みのHTMLとZIPを使う場合は `ac constraints URL --html statement.html --tools-zip tools.zip` とします。
-
-通常の8問は時間・メモリを計測できますが、AHC069・AHC074の対話型問題には公式ローカルテスターが必要です。AHCではスコア評価、任意サイズの生成、新しいseedの自動生成、Hypothesisによる入力内容の縮小、愚直解との出力一致判定は提供しません。
-
-### 2. サンプルを確認する
+`ac prepare` は英語問題文の公式リンクからローカルツールZIPを取得し、Rustの `cargo build --release --bins` で `gen`・`vis`・存在する場合は `tester` をビルドします。DockerイメージにはRust 1.99.1を含み、AHC073のRust 2024 editionにも対応します。Dockerを使わない場合は新しいRust/Cargoを先にインストールしてください。取得には他のコマンドと同じoj認証済みセッションを使います。システムテスト用の空のA-Finalページは元のA問題へ解決します。
 
 ```bash
- ac test https://atcoder.jp/contests/abc485/tasks/abc485_c
+ac prepare https://atcoder.jp/contests/ahc073/tasks/ahc073_a
+
+# Implement main.py, then validate official inputs and collect scores.
+ac stress https://atcoder.jp/contests/ahc073/tasks/ahc073_a --max-examples 100 --seed 0 --budget 120
+ac bench https://atcoder.jp/contests/ahc073/tasks/ahc073_a --cases 20 --repeat 3 --seed 0
 ```
 
-全入力に対して別々のプロセスを起動し、AC / WA / RE / TLE / OLEを表示します。テストが0件だった場合や `.out` が欠けている場合はエラーになります。
+同じAHC作業フォルダーで `prepare` を再実行できます。既存の解答・設定・編集した生成器を保ち、取得済みソースとビルド結果を再利用します。バイナリが失われた場合は再ビルドします。`--no-constraints` でも公式ツールの取得・ビルドは行い、配布済み入力の取り込みだけを省略します。ソース・ZIP・ビルドログ・manifestは問題フォルダーの `.ac/ahc/` 以下に保存します。初回ビルドにはRustクレート取得のための通信が必要です。
+
+| コマンド | AHCでの動作 |
+| --- | --- |
+| `stress --max-examples N --seed S --budget B` | seed Sから連続する公式入力を生成し、最初の不正出力・実行失敗・スコア不一致、件数上限、時間予算のいずれかで終了 |
+| `bench --cases N --seed S --repeat R` | N件を公式生成器で作成し、各入力をR回実行して得点・時間・メモリを保存。既定は10件×3回 |
+| `bench --sizes 1,2,3 --repeat R` | 従来通り、取り込み済み公式入力の1始まりの番号を選択して評価。`--seed` はこの選択には影響しない |
+
+通常形式は解答を実行した後に公式 `vis` で採点します。対話形式は公式 `tester` が解答プロセスと通信し、その出力記録を `vis` で検証します。`Score = 0` だけなら合法な0点として扱い、公式ツールが不正出力の診断を返した場合はWAとします。終了コード0の公式ツールでも不正な解答を成功扱いにしません。解答の時間・メモリ・出力量の制限は通常の実行と同様に適用し、対話形式の時間とRSSにはテスターと解答プロセス全体を含みます。
+
+AHCの `stress` / `bench` は `brute.py` や手書きの `cases.py` を必要としません。問題の入力サイズや分布は公式生成器が決めるため、`--sizes` をN/Mの変更には使いません。Hypothesisによる縮小と自動プロファイルは行わず、失敗した公式入力をそのまま保存します。seedには0以上2^64未満の整数を指定し、生成範囲全体がこの範囲に収まるようにします。
+
+#### 解答内で計算したスコアを公式スコアと比較する
+
+最終的に出力した解答に対応する内部スコアを、標準エラーに独立した1行として出力すると、`ac stress` / `ac bench` が公式 `vis` のスコアと自動比較します。追加ライブラリやCLIオプションは不要です。
+
+```python
+# Report the score of the final answer, not the current search candidate.
+print(f"AC_SCORE={internal_score}", file=sys.stderr)
+```
+
+`AC_SCORE=` の値は有限の整数・小数・指数表記に対応し、複数行ある場合は最後の行を採用します。通常のデバッグ出力は無視し、指定がなければ従来通り実行します。問題ごとの丸めは解答側で行い（AHC075なら `math.floor(plan.score)`）、比較時に許容誤差や丸めは適用しません。対話形式では公式testerが解答のstderrを転送する場合に比較できます。
+
+- 一致: `MATCH`、不一致: `MISMATCH`。公式判定 `verdict=AC` は保持します。
+- 不一致: `stress` は終了コード1で停止し、`failure/` に入力と実行結果を保存します。`bench` は残りも評価し、最終的に終了コード1を返します。
+- 最後の報告値の書式が不正（NaNや無限大などを含む）: 公式判定がACなら `ERROR` として終了コード2で停止します。
+- 公式判定がWA・TLEなどの場合は公式判定を優先し、内部スコアの一致判定は行いません。
+
+各ケースの `result.json`、`summary.json` の `rows`、`results.csv`（stress）/ `benchmark.csv`（bench）に `score`（公式）、`internal_score`、`score_difference`（内部−公式）、`score_match`、`score_check`、`score_diagnostic` を保存します。比較できない場合の `score_match` / `score_difference` は null（CSVでは空欄）です。集計の `score_checks` に一致・不一致・未報告・不正・比較不可の件数を記録し、`passed` はスコア比較も含めた成功件数、`official_passed` と `scores` は公式ACの件数と得点集計です。
+
+各実行の `.ac/runs/` 以下に入力、解答、stderr、判定、得点、時間、RSS、採点ツールのログ、`vis.html` を保存します。`summary.json` と `benchmark.csv` には各試行と得点の集計を保存します。ローカルの得点はその入力に対する公式ツールの得点であり、公開順位表の相対評価やシステムテスト結果を再現するものではありません。
+
+配布済み入力の取り込みだけなら `ac constraints URL` を使えます。このコマンドはビルドを行わないため、`stress` / `bench` を使う前には `ac prepare URL` が必要です。保存済みのHTMLとZIPから取り込む場合は従来通り次を使います。
+
+```bash
+ac constraints https://atcoder.jp/contests/ahc073/tasks/ahc073_a --html statement.html --tools-zip tools.zip
+```
+
+### 2. 固定入力セットを評価し、実験を比較する（ABC / AHC 共通）
+
+`ac test` は配布入力を固定順序で全件評価します。ABCはサンプル入出力、AHCは公式ツールZIPの配布入力と公式採点器を使用します。正誤・スコア・実行時間・最大RSSを記録し、途中でWAが出ても残りの入力を評価します。反例探索の `stress`、入力サイズや時間の診断用の `bench` とは独立した実験です。
+
+```bash
+# Official inputs only.
+ac test https://atcoder.jp/contests/abc485/tasks/abc485_c
+ac test https://atcoder.jp/contests/ahc073/tasks/ahc073_a
+
+# Append 100 generated inputs to every distributed sample.
+ac test https://atcoder.jp/contests/abc485/tasks/abc485_c --gen 100 --seed 42 --name baseline
+ac test https://atcoder.jp/contests/abc485/tasks/abc485_c --gen 100 --seed 42 --name optimized --param algorithm=dp
+
+# Evaluate the first 20 distributed inputs plus 10 generated inputs.
+ac test https://atcoder.jp/contests/ahc073/tasks/ahc073_a --cases 20 --gen 10 --seed 42 --name baseline
+```
+
+| オプション | 共通の仕様 |
+| --- | --- |
+| `--cases N` | 配布入力の先頭N件。省略時は全件。生成件数とは独立 |
+| `--gen N` | N件の生成入力を追加。省略時は0件、値なしの `--gen` は100件 |
+| `--seed S` | 生成seed（省略時はatcoder.tomlのseed）。AHCはSからの連続seed |
+| `--name NAME` | 実験内のRun名（省略時は実行ID） |
+| `--param KEY=VALUE` | 任意の実験パラメーター。複数指定可能、解答への引数ではない |
+| `--regression` | ABCで保存済みの回帰テストを追加 |
+| `--no-track` | MLflowに登録せず、ローカルにのみ保存 |
+
+ABCの生成入力は `cases.py` の `strategy()` と `serialize()` をHypothesisの固定seedで使用し、各入力の期待値は `brute.py`（または `--oracle`）で求めます。生成と評価を分離し、縮小・失敗時の打ち切りは行いません。有限の入力戦略が指定件数に達する前に尽きた場合は警告を表示して生成済み入力を繰り返し、件数を維持します。独立な入力数は `unique_inputs` で確認できます。生成器やHypothesisのバージョンが変われば同じseedでも入力が変わることがあるため、seedだけでなく `dataset_sha256` を比較してください。生成入力の正誤は参照解の正しさに依存します。参照解の異常終了は解答のWAとは別の `ORACLE_*` エラーです。
+
+ABCの配布サンプルは `ac download` の記録（古い環境では `sample-N.in`）から判別します。配布サンプルの記録も番号付きファイルもないオフライン作業フォルダーでは従来どおり `test/*.in` を使います。
+
+AHCの生成入力は公式 `gen` を使い、配布入力とともに公式 `vis`（対話問題では `tester` も）で評価します。`AC_SCORE=` の内部スコア比較も `stress` / `bench` と共通です。どちらも評価結果が揃ったRun同士を比較してください。
+
+#### MLflow
+
+Docker ComposeではMLflowサービスを自動起動し、永続ボリュームにSQLiteの実験履歴と成果物を保存します。解答用Python環境にMLflowの依存ライブラリは追加しません。ホスト側のブラウザーでは http://localhost:5000 を開きます（リモートサーバーではSSHまたはVS Codeのポート転送を使ってください）。公開範囲はホストのループバックに限定しています。
+
+```bash
+docker compose up -d mlflow
+# From a shell outside Docker, use the host endpoint.
+export MLFLOW_TRACKING_URI=http://127.0.0.1:5000
+```
+
+問題IDがExperiment名、`ac test` 1回がRunです。Runには評価条件・ソースSHA-256・任意パラメーター、データセットのSHA-256、合格数・合格率・時間・RSS・AHCの公式得点を登録します。ケース別指標は評価順（step）で記録し、正確な対応は `dataset.json` / `results.csv` で確認できます。異なるデータセット、評価件数、タイムアウト、メモリ上限のRunを直接比較しないでください。AHCで不正解があるRunの得点集計は公式ACのケースだけを含みます。
+
+ローカルにも `.ac/runs/<実行ID>/` に `dataset.json`（入力・配布期待値のハッシュ）、`summary.json`、`results.csv`、`environment.json`、ソースと全実行結果を残します。生成入力は参照解の期待値とともに保存され、ケースごとの `reference_sha256` で期待値を比較できます。MLflowにはこれらの成果物と全ケースのZIPを登録します。設定済みのMLflowへの登録が失敗したときはローカル成果物を残し、`mlflow.json` にエラーを記録して終了コード2を返します。MLflow未設定のローカル実行では、ローカル成果物だけを保存します。
+
+解答の失敗は終了コード1、ツールや参照解の失敗は2です。テストが0件の場合や配布期待出力が欠ける場合もエラーになります。
 
 ### 3. 愚直解と比較して反例を探す
 
@@ -414,10 +528,10 @@ CPUが強く制限されている環境や、解答と参照解が同じ一時�
 ```bash
  ac replay https://atcoder.jp/contests/abc485/tasks/abc485_c '<失敗ディレクトリー>'
  ac promote https://atcoder.jp/contests/abc485/tasks/abc485_c '<失敗ディレクトリー>' --name regression-001
- ac test https://atcoder.jp/contests/abc485/tasks/abc485_c
+ ac test https://atcoder.jp/contests/abc485/tasks/abc485_c --regression
 ```
 
-`replay` は保存した入力・期待値を**現在の解答**で実行します。保存したソースに自動で戻す処理はありません。`promote` 後は通常の `ac test` に含まれます。
+`replay` は保存した入力・期待値を**現在の解答**で実行します。保存したソースに自動で戻す処理はありません。`promote` 後は `ac test --regression` に含まれます。
 
 単独の入力も問題URLを指定して実行できます。
 
@@ -622,6 +736,42 @@ seed = 0
 
 `ac submit` は委譲先のojの終了コードを返します。
 
+## AtCoderへのログイン
+
+`oj login https://atcoder.jp/` は、AtCoderのブラウザー認証との互換性に[既知の問題](https://github.com/online-judge-tools/oj/issues/934)があります。LinuxホストのFirefoxでログインし、そのAtCoderセッションだけをコンテナー内のojへ取り込めます。
+
+1. **コンテナー外のFirefox** で [AtCoder](https://atcoder.jp/) にログインします。
+2. Dev Containerまたは `docker compose up -d dev` で `dev` サービスを起動します。
+3. **ホスト側** のリポジトリで次を実行します。
+
+```bash
+ python3 scripts/login_from_firefox.py
+```
+
+ホスト側にはPython 3.10以降とLoguruが必要です。uvがある場合は、プロジェクト全体の依存関係をインストールせずに次でも実行できます。
+
+```bash
+ uv run --script scripts/login_from_firefox.py
+```
+
+通常版・Snap版のFirefoxプロファイルを自動検出します。複数のプロファイルにAtCoderセッションがある場合は、使用するプロファイルのディレクトリーまたは `cookies.sqlite` を明示してください。
+
+```bash
+ python3 scripts/login_from_firefox.py --profile /path/to/firefox/profile
+```
+
+Firefoxは起動したままで利用できます。専用の一時コピーからAtCoderの `REVEL_SESSION` だけを取り出し、標準入力経由でコンテナーに渡します。セッションの値をコマンド引数・ログ・Git管理ファイルには保存しません。Firefox Containersで分離されたセッションは自動取り込みの対象外なので、通常のFirefoxタブでログインしてください。
+
+新しいセッションは `oj login --check` で検証してから保存します。認証できない場合は既存のCookieファイルを保持します。他サービスのCookieも保持します。処理ログはホスト側の標準出力と `.ac/logs/oj-login.log` に出力します。
+
+コンテナー内の `oj`、`oj-template`、`oj-prepare` は同じojのCookieファイルを標準で利用します。`ac download`、`ac submit`、`ac template` もこれらの認証を引き継ぎます。`ac constraints` と `ac prepare` の問題文・AHC公式ツールZIPの取得も共通HTTP処理で同じCookieを読み込みます。Cookieは対象の公式HTTPSホストに対して有効なものだけを送信し、`atcoder.jp` 専用（host-only）のCookieを `img.atcoder.jp` に転送しません。独自HTTP取得ではリダイレクトを追跡せず、Cookieファイルを書き換えません。Cookieがなければ公開ページは取得できます。コンテスト開催中の404はURLの誤りだけでなく、問題の公開状況・参加登録・認証も確認してください。
+
+```bash
+ oj login --check https://atcoder.jp/
+```
+
+認証はコンテナー内の `/home/atcoder/.local/share/online-judge-tools/cookie.jar` に所有者だけが読める権限で保存し、既存の `atcoder-home` ボリュームで保持します。通常のコンテナー再作成・Rebuildでは再取り込みは不要です。セッションが失効した場合はFirefoxで再ログインして、ホスト側の取り込みコマンドを再実行してください。
+
 ## AtCoderへの提出
 
 `main.py` は標準ライブラリだけで動くテンプレートです。HypothesisやCYaRonなどはローカル検証側で使い、提出ファイルには持ち込みません。
@@ -634,7 +784,7 @@ seed = 0
 
 ojの対話的な確認を残しており、自動承認はしません。言語IDはAtCoderの現在の言語一覧に合わせて指定してください。認証や提出に関する対話は、資格情報を保存しないよう実行ログには取り込みません。
 
-AtCoderの認証方式とojの互換性には[既知の問題](https://github.com/online-judge-tools/oj/issues/934)があります。認証が通らない場合は、普段のブラウザーで `main.py` を提出してください。サンプル取得が使えてもログイン・提出が使えるとは限りません。このリポジトリの検証では実際の提出を行っていません。
+サンプル取得が使えてもログイン済みとは限りません。認証できない場合は、上記のFirefoxセッション取り込みと `oj login --check` で確認してください。認証チェックでは実際の提出を行いません。
 
 ## コンテスト中の利用について
 

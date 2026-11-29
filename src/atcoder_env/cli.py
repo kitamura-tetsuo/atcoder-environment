@@ -6,14 +6,16 @@ import argparse
 import importlib.metadata
 import math
 import os
+import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 from loguru import logger
 
 from atcoder_env import __version__
 from atcoder_env.artifacts import configure_logging
-from atcoder_env.config import command_args, load_config, validate_config
+from atcoder_env.config import Config, command_args, load_config, validate_config
 from atcoder_env.constraint_model import BENCHMARK_PATTERNS
 from atcoder_env.external import (
     download_samples,
@@ -35,7 +37,7 @@ from atcoder_env.harness import (
 from atcoder_env.judge_runtime import check_judge_runtime
 from atcoder_env.official_corpus import is_heuristic
 from atcoder_env.runner import run_program
-from atcoder_env.workspace import create_workspace, resolve_workspace
+from atcoder_env.workspace import create_workspace, example_generator, resolve_workspace
 
 
 def positive_int(value: str) -> int:
@@ -77,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("--directory", "-d", type=Path, help="Workspace directory for a URL target")
     new.add_argument("--template", choices=("array", "tree"), default="array")
     prepare = commands.add_parser(
-        "prepare", help="Create a workspace and download public sample cases"
+        "prepare", help="Prepare samples or download and build official AHC local tools"
     )
     prepare.add_argument("url")
     prepare.add_argument("--directory", "-d", type=Path)
@@ -85,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument(
         "--no-constraints",
         action="store_true",
-        help="Download samples without importing constraints",
+        help="Skip constraint import (AHC local tools are still downloaded and built)",
     )
     prepare.add_argument(
         "--max-size", type=positive_int, default=30, help="Small-input size cap for stress tests"
@@ -120,9 +122,40 @@ def build_parser() -> argparse.ArgumentParser:
             )
         return command
 
-    problem_command("test", "Run all sample and regression input/output pairs", run_options=True)
+    test = problem_command(
+        "test", "Evaluate fixed official inputs and record experiments", run_options=True
+    )
+    test.add_argument(
+        "--cases", type=positive_int, help="First N distributed inputs (default: all)"
+    )
+    test.add_argument(
+        "--gen",
+        nargs="?",
+        const=100,
+        default=0,
+        type=positive_int,
+        help="Append N generated inputs (bare --gen: 100)",
+    )
+    test.add_argument("--seed", type=int, help="Seed for generated inputs")
+    test.add_argument(
+        "--regression", action="store_true", help="Also include ordinary regression tests"
+    )
+    test.add_argument("--name", help="MLflow run name")
+    test.add_argument(
+        "--param",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Experiment parameter; repeatable",
+    )
+    test.add_argument("--no-track", action="store_true", help="Keep results local without MLflow")
+    test.add_argument("--oracle", help="Oracle command for generated ordinary cases")
+    test.add_argument("--oracle-timeout", type=positive_float)
+    test.add_argument("--oracle-memory-limit", type=positive_int)
     search = problem_command(
-        "stress", "Compare against a brute-force oracle and shrink a failure", run_options=True
+        "stress",
+        "Compare and shrink, or validate generated AHC cases with official tools",
+        run_options=True,
     )
     search.add_argument("--oracle", help="Oracle command override")
     search.add_argument(
@@ -149,7 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the oracle and solution sequentially instead of concurrently",
     )
     bench = problem_command(
-        "bench", "Measure increasing input sizes; does not check correctness", run_options=True
+        "bench",
+        "Measure input sizes, or measure and score AHC cases with official tools",
+        run_options=True,
     )
     bench.add_argument(
         "--sizes",
@@ -157,6 +192,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated sizes (default: official bounds and powers of ten from constraints.toml)",
     )
     bench.add_argument("--repeat", type=positive_int, default=3)
+    bench.add_argument(
+        "--cases",
+        type=positive_int,
+        help="AHC: number of inputs generated from consecutive seeds (default: 10)",
+    )
     bench.add_argument("--seed", type=int)
     bench.add_argument(
         "--pattern",
@@ -248,10 +288,36 @@ def doctor() -> int:
         if result.status != "ok":
             raise ValueError(f"{tool} could not start: {result.stderr}")
         logger.info("{}: starts successfully", tool)
+    for tool in ("cargo", "rustc"):
+        command = shutil.which(tool)
+        if command is None:
+            logger.warning("{} is missing; AHC tool builds require Rust (included in Docker)", tool)
+            continue
+        result = run_program([command, "--version"], "", cwd=Path.cwd(), timeout=10)
+        if result.status != "ok":
+            raise ValueError(f"{tool} could not start: {result.stderr}")
+        logger.info("{}", result.stdout.strip())
     logger.info(
         "Offline environment is ready. Network login and exact judge build compatibility are separate checks."
     )
     return 0
+
+
+def uses_heuristic_tools(config: Config) -> bool:
+    """Recognize older corpus workspaces whose URL lives in constraints.toml."""
+    if config.url:
+        return is_heuristic(config.url)
+    path = config.root / "constraints.toml"
+    if path.is_file():
+        with path.open("rb") as stream:
+            data = tomllib.load(stream)
+        problem = data.get("problem", {})
+        if "official_corpus" in data and isinstance(problem, dict):
+            url = problem.get("url")
+            if isinstance(url, str) and is_heuristic(url):
+                config.url = url
+                return True
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -265,20 +331,49 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "prepare":
             task_parts(args.url)
             destination, url = resolve_workspace(args.url, directory=args.directory)
-            root = create_workspace(destination, url=url, template=args.template)
+            existing = destination.is_dir() and any(destination.iterdir())
+            if is_heuristic(url) and existing:
+                config = load_config(destination)
+                if not uses_heuristic_tools(config) or task_parts(config.url) != task_parts(url):
+                    raise ValueError(
+                        f"{destination} is not configured for {url}; select its matching workspace"
+                    )
+                root = config.root
+            else:
+                root = create_workspace(destination, url=url, template=args.template)
+                config = load_config(root)
             configure_logging(root)
             logging_ready = True
-            logger.info("Created {}", root)
-            config = load_config(root)
+            logger.info("{} {}", "Using" if existing else "Created", root)
             if is_heuristic(url):
-                if args.no_constraints:
-                    logger.info(
-                        "AHC workspace created; run ac constraints to import official inputs."
-                    )
-                    return 0
-                from atcoder_env.constraints import import_constraints
+                from atcoder_env.ahc_tools import prepare_tools
 
-                return import_constraints(config, max_size=args.max_size)
+                tools = prepare_tools(config)
+                cases_path = root / "cases.py"
+                can_import = not existing or (
+                    not (root / "constraints.toml").exists()
+                    and (
+                        not cases_path.exists()
+                        or example_generator(cases_path.read_text(encoding="utf-8")) is not None
+                    )
+                )
+                if not args.no_constraints and can_import:
+                    from atcoder_env.constraints import import_constraints
+
+                    result = import_constraints(
+                        config,
+                        max_size=args.max_size,
+                        html_path=tools.statement_path,
+                        tools_zip=tools.archive_path,
+                    )
+                    if result:
+                        logger.warning(
+                            "Bundled input corpus was not imported; official generation and scoring are ready."
+                        )
+                logger.info(
+                    "AHC tools are ready. Implement main.py, then use ac test / ac stress / ac bench."
+                )
+                return 0
             download_samples(config)
             if args.no_constraints or args.template != "array":
                 logger.info("Edit cases.py to match this problem's format and constraints.")
@@ -339,8 +434,50 @@ def main(argv: list[str] | None = None) -> int:
             config.oracle_memory_limit_mib = args.oracle_memory_limit
         validate_config(config)
         if args.action == "test":
-            return test_samples(config)
+            from atcoder_env.evaluation import test_problem
+            from atcoder_env.experiments import parse_parameters
+
+            options = dict(
+                cases=args.cases,
+                gen=args.gen,
+                seed=args.seed,
+                include_regression=args.regression,
+                name=args.name,
+                params=parse_parameters(args.param),
+                track=not args.no_track,
+            )
+            if uses_heuristic_tools(config):
+                if any(
+                    getattr(args, key, None) is not None
+                    for key in (
+                        "oracle",
+                        "oracle_timeout",
+                        "oracle_memory_limit",
+                        "comparison",
+                    )
+                ):
+                    raise ValueError(
+                        "AHC test uses official scoring; oracle/comparison options do not apply"
+                    )
+                return test_problem(config, heuristic=True, **options)
+            return test_samples(config, **options)
         if args.action == "stress":
+            if uses_heuristic_tools(config):
+                from atcoder_env.ahc_harness import stress_ahc
+
+                if any(
+                    getattr(args, name, None) is not None
+                    for name in ("oracle", "oracle_timeout", "oracle_memory_limit", "comparison")
+                ):
+                    raise ValueError(
+                        "AHC stress uses official scoring; oracle/comparison options do not apply"
+                    )
+                return stress_ahc(
+                    config,
+                    max_examples=args.max_examples or config.examples,
+                    seed=args.seed if args.seed is not None else config.seed,
+                    budget=args.budget,
+                )
             return stress(
                 config,
                 max_examples=args.max_examples or config.examples,
@@ -350,6 +487,26 @@ def main(argv: list[str] | None = None) -> int:
                 parallel=not args.sequential,
             )
         if args.action == "bench":
+            if uses_heuristic_tools(config):
+                from atcoder_env.ahc_harness import benchmark_ahc
+
+                if args.cases is not None and args.sizes is not None:
+                    raise ValueError(
+                        "Choose AHC --cases (generated inputs) or --sizes (bundled input indices)"
+                    )
+                if args.pattern not in {"all", "default"} or args.comparison is not None:
+                    raise ValueError(
+                        "AHC bench uses the official generator and score; pattern/comparison options do not apply"
+                    )
+                return benchmark_ahc(
+                    config,
+                    cases=args.cases or 10,
+                    repeat=args.repeat,
+                    seed=args.seed if args.seed is not None else config.seed,
+                    sizes=args.sizes,
+                )
+            if args.cases is not None:
+                raise ValueError("--cases is for AHC benchmarks; use --sizes for other problems")
             return benchmark(
                 config,
                 sizes=args.sizes,

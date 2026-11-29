@@ -576,14 +576,18 @@ class StructuredConstraints:
         return sorted(sizes)
 
     def to_toml(self):
+        # Keep the editable recipe readable; JSON escapes apostrophes so the
+        # TOML literal-string delimiter cannot occur inside a field value.
+        recipe = json.dumps(self.steps, ensure_ascii=True, indent=2).replace("'", r"\u0027")
         return (
             "version = 1\n\n[problem]\nurl = "
             + json.dumps(self.url)
             + "\n\n[size]\nname = "
             + json.dumps(self.size_name)
             + f"\nmin = {self.size_min}\nmax = {self.size_max}\nstep = {self.primary_step}\n\n[structured]\n"
-            + "steps = "
-            + json.dumps(json.dumps(self.steps, ensure_ascii=True, separators=(",", ":")))
+            + "steps = '''\n"
+            + recipe
+            + "\n'''"
             + f"\n\n[testing]\nmax_size = {self.stress_max_size}\n"
         )
 

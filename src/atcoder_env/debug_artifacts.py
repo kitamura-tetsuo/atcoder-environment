@@ -21,6 +21,8 @@ _DIAGNOSTIC_NAME = re.compile(
 )
 _FAILURE_STATUS = {
     "WA": "ok",
+    "SCORE_MISMATCH": "ok",
+    "SCORE_ERROR": "ok",
     "RE": "runtime_error",
     "TLE": "timeout",
     "MLE": "memory_limit",
@@ -100,6 +102,12 @@ def _failure(
         return None
     verdict = saved_verdict.removeprefix("ORACLE_") if role == "oracle" else saved_verdict
     verdict = _RESOURCE_VERDICT.get(verdict, verdict)
+    # The official judge can accept an AHC answer whose reported score is wrong.
+    if role == "solution" and verdict == "AC" and record.get("mode") == "ahc":
+        if record.get("score_check") == "mismatch" and record.get("score_match") is False:
+            verdict = "SCORE_MISMATCH"
+        elif record.get("score_check") == "invalid":
+            verdict = "SCORE_ERROR"
     if verdict not in _FAILURE_STATUS:
         if verdict not in {"AC", "OK", "ok", "slow", "UNSTABLE"}:
             logger.warning("Unknown failure verdict {!r} in {}", saved_verdict, folder)

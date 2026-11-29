@@ -94,42 +94,12 @@ def show_failure(result: RunResult, expected: str | None = None) -> None:
         logger.error("stderr (up to 2000 characters):\n{}", result.stderr[:2000])
 
 
-def test_samples(config: Config) -> int:
-    inputs = sorted((config.root / "test").glob("*.in"))
-    if not inputs:
-        raise ValueError("No test/*.in files found. Use ac download or add input/output pairs.")
-    for filename in inputs:
-        if not filename.with_suffix(".out").is_file():
-            raise ValueError(f"Expected output missing: {filename.with_suffix('.out')}")
-    session = new_session(config, "test")
-    results = []
-    for index, filename in enumerate(inputs, 1):
-        data = filename.read_text(encoding="utf-8")
-        expected = filename.with_suffix(".out").read_text(encoding="utf-8")
-        result = execute(config, data)
-        status = judge(config, result, expected)
-        save_case(
-            session,
-            f"{index:03d}-{filename.stem}",
-            input_data=data,
-            actual=result,
-            expected=expected,
-            verdict=status,
-            details={"source": str(filename)},
-        )
-        results.append(
-            {"name": filename.stem, "verdict": status, "elapsed_seconds": result.elapsed_seconds}
-        )
-        logger.info("{}: {} ({:.4f}s)", filename.stem, status, result.elapsed_seconds)
-        if status != "AC":
-            show_failure(result, expected)
-    failures = sum(result["verdict"] != "AC" for result in results)
-    write_json(
-        session / "summary.json",
-        {"passed": len(results) - failures, "failed": failures, "cases": results},
-    )
-    logger.info("{} / {} passed", len(results) - failures, len(results))
-    return int(failures > 0)
+def test_samples(config: Config, **options) -> int:
+    from atcoder_env.evaluation import test_problem
+
+    # Preserve direct library callers' existing sample/regression behavior.
+    options.setdefault("include_regression", True)
+    return test_problem(config, **options)
 
 
 def stress(

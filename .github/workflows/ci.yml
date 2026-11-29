@@ -69,6 +69,8 @@ jobs:
           docker compose build
       - name: Verify container tools and samples
         run: |
+          docker compose run --rm -T dev cargo --version
+          docker compose run --rm -T dev rustc --version
           docker compose run --rm -T dev ac doctor
           docker compose run --rm -T dev ac test examples/pair-sum
           docker compose run --rm -T dev ac stress examples/pair-sum --max-examples 100 --seed 42

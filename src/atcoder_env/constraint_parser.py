@@ -33,7 +33,7 @@ MAX_EXPRESSION_NODES = 64
 MAX_HTML_BYTES = 4 * 1024 * 1024
 _ARITHMETIC_COMMANDS = {"times", "cdot", "frac", "dfrac", "left", "right"}
 _INTEGER_CLAUSE = re.compile(
-    r"(?:All (?:the )?input values|All values in the input|All inputs) are integers\.?",
+    r"(?:All (?:the )?input values|All values in the input|All inputs|All given numbers) are integers\.?",
     re.IGNORECASE,
 )
 
@@ -993,17 +993,23 @@ def analyze_statement(html: bytes, url: str, *, max_size: int = 30) -> Constrain
         input_format = oj_html.parse_input_format_string(str(english).encode("utf-8"), url=url)
         size_name, values_name, shape, *fields = _input_shape(input_format)
     except Exception as error:
+        structured_reason = None
         if input_format:
             try:
                 spec = _infer_structured(input_format, constraints, url, max_size)
-            except Exception:
-                # Upstream parser errors also mean the format is unsupported.
-                pass
+            except Exception as structured_error:
+                # Preserve the fallback's actual constraint or parser failure.
+                structured_reason = (
+                    "Unsupported structured constraints: "
+                    f"{structured_error or type(structured_error).__name__}"
+                )
             else:
                 return ConstraintAnalysis(
                     spec, input_format, constraints, list(constraints), [], "parsed_structured"
                 )
         unsupported.append(f"Unsupported input format: {error or type(error).__name__}")
+        if structured_reason is not None:
+            unsupported.append(structured_reason)
         return result()
 
     if shape == "graph":

@@ -72,7 +72,11 @@ def test_unknown_clause_never_installs_partial_generator(tmp_path: Path) -> None
     assert report["unsupported"]
     assert not (root / "constraints.toml").exists()
     assert not (folder / "cases.py").exists()
-    assert (root / "cases.py").read_bytes() == before
+    assert (root / "cases.py").read_bytes() != before
+    manual_source = (root / "cases.py").read_text()
+    assert "CASES_CONFIGURED = False" in manual_source
+    assert "PARAMETERS" in manual_source
+    assert "The sum of the colors is even." in manual_source
     edits = report["manual_edits"]
     assert edits["file"] == str(root / "cases.py")
     assert "<var>" not in edits["input_format"]
