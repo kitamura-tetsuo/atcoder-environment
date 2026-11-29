@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from loguru import logger
 
+from atcoder_env.artifacts import write_json
 from atcoder_env.config import Config
 from atcoder_env.runner import run_program
 
@@ -91,6 +92,7 @@ def download_samples(config: Config, url: str | None = None) -> int:
         if not target.exists():
             with target.open("xb") as handle:
                 handle.write(file.read_bytes())
+    write_json(config.root / ".ac" / "official-samples.json", [path.name for path in inputs])
     logger.info("Downloaded {} sample tests to {}", len(inputs), destination)
     return 0
 

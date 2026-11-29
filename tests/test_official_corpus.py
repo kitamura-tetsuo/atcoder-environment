@@ -74,29 +74,23 @@ def test_archive_rejects_nonofficial_link_and_invalid_zip():
         unpack_inputs(b"invalid")
 
 
-def test_interactive_and_exact_answer_guard(tmp_path, capsys):
+def test_imported_corpus_requires_prepared_official_tools(tmp_path, capsys):
     model = install(tmp_path, interactive=True)
     assert model.interactive
     assert main(["bench", str(tmp_path), "--sizes", "1"]) == 2
-    assert "official local tester" in capsys.readouterr().out
+    assert "ac prepare" in capsys.readouterr().out
     assert main(["stress", str(tmp_path), "--max-examples", "1"]) == 2
-    assert "official tester/visualizer" in capsys.readouterr().out
+    assert "ac prepare" in capsys.readouterr().out
 
 
-def test_bench_continues_independent_seed_after_failure(tmp_path):
+def test_bench_does_not_run_solution_without_prepared_scoring_tools(tmp_path):
     install(tmp_path)
-    (tmp_path / "main.py").write_text(
-        "import sys\nvalue=int(input())\nif value==1: sys.exit(1)\nprint(value)\n"
-    )
+    (tmp_path / "main.py").write_text("from pathlib import Path\nPath('executed').touch()\n")
     (tmp_path / "atcoder.toml").write_text(
         f'[run]\nsolution = [{json.dumps(sys.executable)}, "main.py"]\n'
     )
-    assert main(["bench", str(tmp_path), "--repeat", "1", "--no-profile", "--no-shrink"]) == 1
-    latest = sorted((tmp_path / ".ac" / "runs").iterdir())[-1]
-    rows = json.loads((latest / "summary.json").read_text())["rows"]
-    assert [row["size"] for row in rows] == [1, 2, 3]
-    assert rows[0]["status"] != "ok"
-    assert all(row["status"] == "ok" for row in rows[1:])
+    assert main(["bench", str(tmp_path), "--repeat", "1", "--no-profile", "--no-shrink"]) == 2
+    assert not (tmp_path / "executed").exists()
 
 
 def test_empty_final_task_resolves_to_original(monkeypatch, tmp_path):

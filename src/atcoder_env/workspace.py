@@ -14,35 +14,57 @@ from atcoder_env.external import task_parts
 TEMPLATES = ("array", "tree")
 
 
-def require_configured_generator(filename: Path) -> None:
-    """Reject unchanged example generators, including existing legacy copies.
+def canonical_generator(source: str) -> str:
+    """Compare executable generator syntax, ignoring comments and its description."""
+    tree = ast.parse(source)
+    if ast.get_docstring(tree) is not None:
+        tree.body.pop(0)
+    return ast.dump(tree, include_attributes=False)
 
-    Templates are input-shape examples, not verified constraints for a problem.
-    Compare syntax before importing user code so formatting, comments, or a
-    different module description cannot make an unchanged scaffold look ready.
-    """
+
+def example_generator(source: str) -> str | None:
+    """Identify untouched bundled examples without importing any user code."""
+    try:
+        current = canonical_generator(source)
+    except SyntaxError:
+        return None
+    for template in TEMPLATES:
+        resource = resources.files("atcoder_env").joinpath("templates", template, "cases.py.tpl")
+        if current == canonical_generator(resource.read_text(encoding="utf-8")):
+            return template
+    return None
+
+
+def require_configured_generator(filename: Path) -> None:
+    """Reject untouched examples and incomplete problem-specific manual scaffolds."""
     if not filename.is_file():
         raise ValueError(f"Missing {filename}; create strategy() and serialize(case) first")
-
-    def canonical_source(source: str) -> str:
-        tree = ast.parse(source)
-        if ast.get_docstring(tree) is not None:
-            tree.body.pop(0)
-        return ast.dump(tree, include_attributes=False)
-
+    source = filename.read_text(encoding="utf-8")
     try:
-        current = canonical_source(filename.read_text(encoding="utf-8"))
+        tree = ast.parse(source)
     except SyntaxError:
         # Leave syntax diagnostics to the normal module import below.
         return
-    for template in TEMPLATES:
-        source = resources.files("atcoder_env").joinpath("templates", template, "cases.py.tpl")
-        if current == canonical_source(source.read_text(encoding="utf-8")):
-            raise ValueError(
-                f"{filename} is the unchanged {template} example generator. "
-                "Run ac constraints <problem> to import supported constraints, or edit "
-                "cases.py to match this problem's input and constraints before stress/bench."
-            )
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        if isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        if any(
+            isinstance(target, ast.Name) and target.id == "CASES_CONFIGURED" for target in targets
+        ):
+            if isinstance(node.value, ast.Constant) and node.value.value is False:
+                raise ValueError(
+                    f"{filename} is an incomplete manual generator (CASES_CONFIGURED = False). "
+                    "Review PARAMETERS and the official constraints in this file, implement "
+                    "the TODO functions, then set CASES_CONFIGURED = True before stress/bench."
+                )
+    template = example_generator(source)
+    if template is not None:
+        raise ValueError(
+            f"{filename} is the unchanged {template} example generator. "
+            "Run ac constraints <problem> to import supported constraints, or edit "
+            "cases.py to match this problem's input and constraints before stress/bench."
+        )
 
 
 def resolve_workspace(target: str, *, directory: Path | None = None) -> tuple[Path, str | None]:

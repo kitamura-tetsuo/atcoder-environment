@@ -2,7 +2,7 @@
   "name": "AtCoder Python",
   "dockerComposeFile": "../compose.yaml",
   "service": "dev",
-  "runServices": ["dev"],
+  "runServices": ["dev", "mlflow"],
   "workspaceFolder": "/workspace",
   "remoteUser": "atcoder",
   "updateRemoteUserUID": true,

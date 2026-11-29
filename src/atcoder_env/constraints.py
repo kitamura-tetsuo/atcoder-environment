@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.metadata
 from dataclasses import asdict
@@ -12,8 +13,15 @@ import requests
 from bs4 import BeautifulSoup
 from loguru import logger
 
-from atcoder_env import __version__
 from atcoder_env.artifacts import write_json
+from atcoder_env.atcoder_http import AUTH_HELP, get_atcoder
+from atcoder_env.case_guidance import (
+    GUIDANCE_END,
+    GUIDANCE_START,
+    parameter_guidance,
+    render_guidance,
+    render_manual_cases,
+)
 from atcoder_env.config import Config
 from atcoder_env.constraint_parser import ConstraintAnalysis, analyze_statement
 from atcoder_env.external import SOURCE_URL, task_parts
@@ -24,6 +32,7 @@ from atcoder_env.official_corpus import (
     is_heuristic,
     official_archive,
 )
+from atcoder_env.workspace import canonical_generator, example_generator
 
 MAX_HTML_BYTES = 4 * 1024 * 1024
 GENERATED_CASES = f'''"""Input strategies generated from the adjacent constraints.toml file."""
@@ -45,21 +54,20 @@ benchmark_strategy = _constraints.benchmark_strategy
 
 
 def fetch_statement(url: str) -> bytes:
-    """Fetch a public English task page with network timeouts and a size limit."""
+    """Fetch an English task page using oj authentication, timeouts, and a size limit."""
     contest, task = task_parts(url)
     english_url = f"https://atcoder.jp/contests/{contest}/tasks/{task}?lang=en"
     try:
-        with requests.get(
-            english_url,
-            timeout=(15, 30),
-            stream=True,
-            allow_redirects=False,
-            headers={"User-Agent": f"atcoder-environment/{__version__} (+{SOURCE_URL})"},
-        ) as response:
+        with get_atcoder(english_url, timeout=(15, 30)) as response:
+            if response.status_code in (401, 403, 404) or 300 <= response.status_code < 400:
+                raise ValueError(
+                    f"Could not download the English task page: HTTP {response.status_code}. "
+                    + AUTH_HELP
+                )
             response.raise_for_status()
             if response.status_code != 200:
                 raise ValueError(
-                    f"Expected a public task page, received HTTP {response.status_code}. "
+                    f"Expected a task page, received HTTP {response.status_code}. "
                     "Download the English page yourself and use --html FILE if needed."
                 )
             chunks: list[bytes] = []
@@ -71,7 +79,7 @@ def fetch_statement(url: str) -> bytes:
                 chunks.append(chunk)
             return b"".join(chunks)
     except requests.RequestException as error:
-        raise ValueError(f"Could not download the public English task page: {error}") from error
+        raise ValueError(f"Could not download the English task page: {error}") from error
 
 
 def _manual_edits(root: Path, analysis: ConstraintAnalysis) -> dict:
@@ -113,14 +121,92 @@ def _manual_edits(root: Path, analysis: ConstraintAnalysis) -> dict:
         "input_format": input_format,
         "constraints": analysis.constraints,
         "functions": functions,
+        "parameters": parameter_guidance(analysis),
     }
+
+
+def _with_guidance(source: str, guide: str) -> str:
+    """Update only the managed comment block, preserving the user's implementation."""
+    lines = source.splitlines(keepends=True)
+    start = None
+    for i, line in enumerate(lines):
+        if line.strip() and not line.lstrip().startswith("#"):
+            break
+        if line.rstrip("\r\n") == GUIDANCE_START:
+            start = i
+            break
+    if start is not None:
+        end = None
+        for i in range(start + 1, len(lines)):
+            # Never replace source code or a marker embedded inside a string.
+            if lines[i].strip() and not lines[i].lstrip().startswith("#"):
+                break
+            if lines[i].rstrip("\r\n") == GUIDANCE_END:
+                end = i
+                break
+        if end is not None:
+            # The renderer owns one empty separator line after its block.
+            end += 1
+            if end < len(lines) and not lines[end].strip():
+                end += 1
+            return "".join(lines[:start]) + guide + "".join(lines[end:])
+    # Keep a shebang and any source-encoding cookie in their original first lines.
+    prefix = 0
+    if lines and lines[0].startswith("#!"):
+        prefix = 1
+    for i, line in enumerate(lines[:2]):
+        if line.lstrip().startswith("#") and ("coding:" in line or "coding=" in line):
+            prefix = i + 1
+    return "".join(lines[:prefix]) + guide + "".join(lines[prefix:])
+
+
+def _install_manual_guidance(
+    config: Config, analysis: ConstraintAnalysis, url: str, max_size: int
+) -> str:
+    """Replace unused examples; annotate custom code without changing its behavior."""
+    path = config.root / "cases.py"
+    source = path.read_text(encoding="utf-8") if path.exists() else None
+    replace = source is None or example_generator(source) is not None
+    if source is not None and not replace:
+        try:
+            replace = canonical_generator(source) == canonical_generator(GENERATED_CASES)
+        except SyntaxError:
+            pass
+    if replace:
+        contents = render_manual_cases(analysis, url, max_size)
+    else:
+        assigned_names = set()
+        try:
+            for node in ast.parse(source).body:
+                targets = node.targets if isinstance(node, ast.Assign) else []
+                if isinstance(node, ast.AnnAssign):
+                    targets = [node.target]
+                assigned_names.update(
+                    target.id for target in targets if isinstance(target, ast.Name)
+                )
+        except SyntaxError:
+            pass
+        manual_scaffold = {"PARAMETERS", "CASES_CONFIGURED"} <= assigned_names
+        contents = _with_guidance(
+            source, render_guidance(analysis, url, max_size, custom=not manual_scaffold)
+        )
+    path.write_text(contents, encoding="utf-8")
+    return "scaffold_created" if replace else "guidance_updated"
 
 
 def _log_manual_edits(edits: dict, report_path: Path) -> None:
     logger.warning(
-        "Constraints were not installed; edit {} (replace the example generator or generated bindings).",
+        "Constraints were not installed; problem-specific setup instructions are in {}.",
         edits["file"],
     )
+    if edits.get("action") == "scaffold_created":
+        logger.warning(
+            "Created a manual scaffold: configure PARAMETERS and implement the TODO functions."
+        )
+    else:
+        logger.warning(
+            "Updated the constraint guide; preserved the existing generator implementation."
+        )
     logger.warning("Input format for serialize(case):")
     if edits["input_format"]:
         for line in edits["input_format"].splitlines():
@@ -236,6 +322,9 @@ def import_constraints(
             for condition in analysis.unsupported:
                 logger.warning("Unresolved: {}", condition)
             report["manual_edits"] = _manual_edits(config.root, analysis)
+            report["manual_edits"]["action"] = _install_manual_guidance(
+                config, analysis, url, max_size
+            )
             _log_manual_edits(report["manual_edits"], folder / "report.json")
             return 2
         spec = analysis.spec
@@ -245,7 +334,10 @@ def import_constraints(
                 "Using a reviewed structured schema matched to the official statement fingerprint"
             )
         (config.root / "constraints.toml").write_text(spec.to_toml(), encoding="utf-8")
-        (config.root / "cases.py").write_text(GENERATED_CASES, encoding="utf-8")
+        (config.root / "cases.py").write_text(
+            render_guidance(analysis, url, max_size, supported=True) + GENERATED_CASES,
+            encoding="utf-8",
+        )
         report["status"] = "INSTALLED"
         logger.info("Installed constraints.toml and cases.py in {}", config.root)
         if isinstance(spec, GraphConstraints):

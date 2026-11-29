@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup
 from hypothesis import strategies as st
 from loguru import logger
 
+from atcoder_env.atcoder_http import AUTH_HELP, get_atcoder
 from atcoder_env.external import task_parts
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
@@ -65,8 +66,14 @@ def official_archive(html: bytes, url: str) -> tuple[str, bool]:
 
 
 def download_archive(url: str) -> bytes:
+    if urlparse(url).netloc != "img.atcoder.jp":
+        raise ValueError("Official tools ZIP must be hosted at img.atcoder.jp")
     try:
-        with requests.get(url, stream=True, timeout=(15, 45), allow_redirects=False) as response:
+        with get_atcoder(url, timeout=(15, 45)) as response:
+            if response.status_code in (401, 403, 404) or 300 <= response.status_code < 400:
+                raise ValueError(
+                    f"Official tools download failed: HTTP {response.status_code}. " + AUTH_HELP
+                )
             response.raise_for_status()
             if response.status_code != 200:
                 raise ValueError(f"Unexpected official-tools HTTP {response.status_code}")
@@ -235,7 +242,11 @@ def install_corpus(root: Path, url: str, source_url: str, data: bytes, interacti
     logger.info("Installed {} official AHC inputs in {}", len(inputs), target)
     logger.info("Original official tools: {}", archive_path)
     if model.interactive:
-        logger.warning("Interactive problem: use the official local tester; ac bench is disabled")
+        logger.info(
+            "Interactive problem: ac prepare builds the official local tester for stress/bench"
+        )
     else:
-        logger.info("ac bench measures runtime/memory for official input indices, not scores")
+        logger.info(
+            "ac prepare builds official scoring tools; ac bench --sizes selects these input indices"
+        )
     return model
