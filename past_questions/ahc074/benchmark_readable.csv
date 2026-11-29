@@ -1,0 +1,16 @@
+seed,method,backend,errors,moves,score,elapsed_sec
+0,greedy,none,0,32026,32026,0.27183
+0,greedy,scipy,0,31966,31966,1.734896
+0,greedy,ortools,0,31966,31966,0.373261
+0,hill,none,0,31873,31873,0.310196
+0,hill,scipy,0,31907,31907,1.748991
+0,hill,ortools,0,31907,31907,0.394747
+0,anneal,none,0,31910,31910,0.310393
+0,anneal,scipy,0,31887,31887,1.666127
+0,anneal,ortools,0,31887,31887,0.404015
+0,beam,none,0,32026,32026,0.375455
+0,beam,scipy,0,31966,31966,1.728383
+0,beam,ortools,0,31966,31966,0.447031
+0,delta,none,0,31873,31873,0.286558
+0,delta,scipy,0,31907,31907,1.682282
+0,delta,ortools,0,31907,31907,0.386505

@@ -18,7 +18,33 @@ AI-assisted educational examples. 公式上位解の完全再現ではなく、�
 | ビームサーチ | [04_beam.py](standalone/04_beam.py) | [04_beam_scipy.py](standalone/04_beam_scipy.py) | [04_beam_ortools.py](standalone/04_beam_ortools.py) |
 | 山登り＋差分計算 | [05_delta.py](standalone/05_delta.py) | [05_delta_scipy.py](standalone/05_delta_scipy.py) | [05_delta_ortools.py](standalone/05_delta_ortools.py) |
 
-各 standalone ファイルは単体で実行・提出できる。共通ソルバーを編集したら `python generate_standalone.py` で再生成する。
+各 standalone ファイルは単体で実行・提出できる。学習用の独立した実装であり、自動生成による上書きは行わない。
+
+
+## コードの比較方法
+
+すべての standalone ファイルを同じ順序・同じ関数名で構成している。
+
+| セクション | 内容 |
+|---|---|
+| 1. Initial solution | `initial_solution()`：初期解。標準ライブラリ・SciPy・OR-Toolsの違いを比較 |
+| 2. Search algorithm | `optimize()`：貪欲・山登り・焼きなまし・ビーム・差分評価の違いを比較 |
+| 3. Common problem model | 状態、遷移、目的関数・評価などの問題固有の共通処理 |
+| 4. Common input/output | 入力、初期解生成、探索、出力 |
+
+手法やライブラリを切り替える設定変数・分岐はサンプル内に置かない。
+共通コードは意図的にコピーしており、学習用に変更しやすく、1ファイルを開くだけで完結する。
+`solver.py` は従来の `--method`・`--backend` 指定を実ファイルに転送するだけのランチャー。
+
+山登り・焼きなまし・差分計算では、初期化、近傍生成、候補評価、採択の順序を揃えた。
+焼きなましの主な差は温度と採択確率、差分計算の主な差は候補評価の実装。
+ビームサーチでは親ポインタや残り要素のビットマスクを使わず、状態に経路や選択済みペアを直接保持する。
+
+```bash
+diff -u standalone/02_hill.py standalone/03_anneal.py
+diff -u standalone/02_hill.py standalone/05_delta.py
+diff -u standalone/02_hill_scipy.py standalone/02_hill_ortools.py
+```
 
 ## 問題の見方：逆向き探索
 
@@ -74,7 +100,7 @@ python -m unittest -v test_examples
 # Compare on synthetic inputs
 python benchmark.py --seeds 10
 # Compare on official inputs and check scores using the official Rust visualizer
-python benchmark.py --seeds 10 --input-dir /path/to/tools/in --vis /path/to/tools/target/release/vis
+python benchmark.py --seeds 10 --input-dir /path/to/tools/in --vis /path/to/tools/target/release/vis --output benchmark_readable.csv
 # Standard library and OR-Tools only
 python benchmark.py --seeds 10 --backend ortools
 ```
@@ -91,9 +117,9 @@ loguruで標準出力とファイルにログを出し、CSVに結果を記録�
 - 公式解説の発展手法（1区間で最大3転移、長い先読み、初期配置のビーム探索）は未実装。学習用の簡潔な実装。
 - 実行時間はローカルの実測値であり、本番環境の時間保証ではない。提出前に公式ルールとAI生成コードの事前公開要件を確認すること。
 
-## 公式入力の実測結果
+## 変更前の公式入力の実測結果
 
-2026-11-29、公式同梱の0000〜0002を使用。全45実行で訪問数150、独立検証器と公式Rustスコアが一致。
+以下は読みやすさを優先する今回の変更前の記録。2026-11-29、公式同梱の0000〜0002を使用。全45実行で訪問数150、独立検証器と公式Rustスコアが一致。
 平均スコア（大きいほど良い） / 平均秒数（別プロセス起動を含む）。詳細は [benchmark.csv](benchmark.csv)。
 
 | 手法 | 標準ライブラリ | SciPy | OR-Tools |
@@ -105,3 +131,19 @@ loguruで標準出力とファイルにログを出し、CSVに結果を記録�
 | delta | 6562.0 / 0.190s | 6525.7 / 1.648s | 6524.0 / 0.345s |
 
 全実行の最大実行時間: 1.788 秒。 この3ケースでは標準ライブラリのビーム探索が最良の平均得点。3ケースだけの比較であり一般的な優劣は保証しない。
+
+## 読みやすさを優先した変更後の実測結果
+
+公式入力seed 0〜2、全45実行で全目的地を訪問し、公式Rustビジュアライザとスコアが一致。比較のため探索上限を `--seconds 5` に設定した。
+
+平均スコア / 平均実行時間（秒）。詳細: [benchmark_readable.csv](benchmark_readable.csv)。
+
+| 手法 | 標準ライブラリ | SciPy | OR-Tools |
+|---|---:|---:|---:|
+| greedy | 6483.3 / 0.150s | 6448.3 / 1.508s | 6453.7 / 0.262s |
+| hill | 6562.0 / 0.316s | 6525.7 / 1.651s | 6524.0 / 0.443s |
+| anneal | 6568.0 / 0.306s | 6580.3 / 1.628s | 6547.7 / 0.432s |
+| beam | 6837.3 / 0.202s | 6799.7 / 1.538s | 6794.0 / 0.323s |
+| delta | 6562.0 / 0.202s | 6525.7 / 1.550s | 6524.0 / 0.323s |
+
+最大実行時間: 1.718秒。少数ケースの計測結果であり、本番での時間制限を保証しない。

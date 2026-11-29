@@ -1,23 +1,109 @@
 # AI-assisted reusable example source:
 # https://github.com/kitamura-tetsuo/atcoder-environment/tree/main/past_questions/ahc073
-"""AHC073: reverse greedy, local search, annealing, beam search and delta evaluation."""
+"""AHC073: hill / ortools — readable standalone example."""
 
 import argparse
-import heapq
-import math
-import os
 import random
 import sys
 import time
 from typing import NamedTuple
 
-METHOD = "hill"
-BACKEND = "ortools"
-METHODS = ("greedy", "hill", "anneal", "beam", "delta")
-BACKENDS = ("none", "scipy", "ortools")
-STEPS = 180
-WIDTH = 24
-SECONDS = 1.55
+# ==========================================================================
+# 1. Initial solution (compare library backends)
+# ==========================================================================
+
+
+def initial_solution(path, k):
+    # The final forward circles are unrestricted. Optimize the initial reverse ones.
+    points = list(dict.fromkeys(path[1:11]))
+    if len(points) < k:
+        return tuple([path[0]] * k)
+    fallback = greedy_facilities(points, k)
+    selected = select_facilities(points, k, fallback)
+    if len(selected) == k and facility_cost(points, selected) <= facility_cost(points, fallback):
+        return selected
+    return fallback
+
+
+def select_facilities(points, k, fallback):
+    # Use the same binary k-median formulation via the lightweight MIP wrapper.
+    from ortools.linear_solver import pywraplp
+
+    n = len(points)
+    model = pywraplp.Solver.CreateSolver("SCIP")
+    if model is None:
+        raise RuntimeError("SCIP is unavailable in this OR-Tools installation")
+    model.SetTimeLimit(150)
+    model.SetNumThreads(1)
+    y = [model.BoolVar(f"y_{j}") for j in range(n)]
+    x = [[model.BoolVar(f"x_{i}_{j}") for j in range(n)] for i in range(n)]
+    model.Add(sum(y) == k)
+    for i in range(n):
+        model.Add(sum(x[i]) == 1)
+        for j in range(n):
+            model.Add(x[i][j] <= y[j])
+    model.Minimize(
+        sum(dist(p, c) * x[i][j] for i, p in enumerate(points) for j, c in enumerate(points))
+    )
+    model.SetHint(y, [int(c in fallback) for c in points])
+    status = model.Solve()
+    if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
+        return fallback
+    return tuple(sorted(points[j] for j in range(n) if y[j].solution_value() > 0.5))
+
+
+def facility_cost(points, selected):
+    return sum(min(dist(p, c) for c in selected) for p in points)
+
+
+def greedy_facilities(points, k):
+    # Greedy k-median: add the candidate that most reduces coverage cost.
+    selected = []
+    for _ in range(k):
+        c = min(
+            (p for p in points if p not in selected),
+            key=lambda p: (facility_cost(points, selected + [p]), p),
+        )
+        selected.append(c)
+    return tuple(sorted(selected))
+
+
+# ==========================================================================
+# 2. Search algorithm (compare heuristic methods)
+# ==========================================================================
+
+
+def optimize(path, initial, rng, steps, width, deadline):
+    policy = [-1] * (len(path) - 1)
+    current = rollout(path, initial, policy)
+
+    for _ in range(steps):
+        if time.perf_counter() >= deadline:
+            break
+
+        # Change one leg's action.
+        i = rng.randrange(len(policy))
+        proposed = rng.randrange(-1, len(initial) + 1)
+        if proposed == policy[i]:
+            continue
+        candidate_policy = policy[:]
+        candidate_policy[i] = proposed
+
+        # Evaluate all legs again.
+        candidate = rollout(path, initial, candidate_policy)
+        delta = candidate.total - current.total
+
+        # Accept only non-worsening moves.
+        if delta <= 0:
+            policy = candidate_policy
+            current = candidate
+
+    return current
+
+
+# ==========================================================================
+# 3. Common problem model and full evaluation
+# ==========================================================================
 
 
 def dist(a, b):
@@ -70,107 +156,6 @@ def choose(p, goal, following, circles, forced=-1):
     return best[1:]
 
 
-def facility_cost(points, selected):
-    return sum(min(dist(p, c) for c in selected) for p in points)
-
-
-def greedy_facilities(points, k):
-    # Greedy k-median: add the candidate that most reduces coverage cost.
-    selected = []
-    for _ in range(k):
-        c = min(
-            (p for p in points if p not in selected),
-            key=lambda p: (facility_cost(points, selected + [p]), p),
-        )
-        selected.append(c)
-    return tuple(sorted(selected))
-
-
-def scipy_facilities(points, k, fallback):
-    # Binary facility variables y[j] and assignment variables x[i,j].
-    # Minimize sum(d[i,j] * x[i,j]), subject to opening exactly k facilities.
-    # Avoid excessive BLAS threads for this small optimization model.
-    os.environ["OPENBLAS_NUM_THREADS"] = "1"
-    os.environ["OMP_NUM_THREADS"] = "1"
-    import numpy as np
-    from scipy.optimize import Bounds, LinearConstraint, milp
-
-    n = len(points)
-    size = n + n * n
-    objective = np.zeros(size)
-    rows, lower, upper = [], [], []
-
-    def constraint(entries, lo, hi):
-        row = np.zeros(size)
-        for index, value in entries:
-            row[index] = value
-        rows.append(row)
-        lower.append(lo)
-        upper.append(hi)
-
-    constraint([(j, 1) for j in range(n)], k, k)
-    for i, p in enumerate(points):
-        constraint([(n + i * n + j, 1) for j in range(n)], 1, 1)
-        for j, c in enumerate(points):
-            idx = n + i * n + j
-            objective[idx] = dist(p, c)
-            constraint([(idx, 1), (j, -1)], -np.inf, 0)
-
-    result = milp(
-        objective,
-        integrality=np.ones(size, dtype=int),
-        bounds=Bounds(0, 1),
-        constraints=LinearConstraint(np.array(rows), lower, upper),
-        options={"time_limit": 0.15},
-    )
-    if result.x is None:
-        return fallback
-    selected = tuple(sorted(points[j] for j in range(n) if result.x[j] > 0.5))
-    return selected if len(selected) == k else fallback
-
-
-def ortools_facilities(points, k, fallback):
-    # Use the same binary k-median formulation via the lightweight MIP wrapper.
-    from ortools.linear_solver import pywraplp
-
-    n = len(points)
-    model = pywraplp.Solver.CreateSolver("SCIP")
-    if model is None:
-        raise RuntimeError("SCIP is unavailable in this OR-Tools installation")
-    model.SetTimeLimit(150)
-    model.SetNumThreads(1)
-    y = [model.BoolVar(f"y_{j}") for j in range(n)]
-    x = [[model.BoolVar(f"x_{i}_{j}") for j in range(n)] for i in range(n)]
-    model.Add(sum(y) == k)
-    for i in range(n):
-        model.Add(sum(x[i]) == 1)
-        for j in range(n):
-            model.Add(x[i][j] <= y[j])
-    model.Minimize(
-        sum(dist(p, c) * x[i][j] for i, p in enumerate(points) for j, c in enumerate(points))
-    )
-    model.SetHint(y, [int(c in fallback) for c in points])
-    status = model.Solve()
-    if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
-        return fallback
-    return tuple(sorted(points[j] for j in range(n) if y[j].solution_value() > 0.5))
-
-
-def initial_circles(path, k, backend):
-    # The final forward circles are unrestricted. Optimize the initial reverse ones.
-    points = list(dict.fromkeys(path[1:11]))
-    if len(points) < k:
-        return tuple([path[0]] * k)
-    fallback = greedy_facilities(points, k)
-    if backend == "none":
-        return fallback
-    solve = scipy_facilities if backend == "scipy" else ortools_facilities
-    selected = solve(points, k, fallback)
-    if len(selected) == k and facility_cost(points, selected) <= facility_cost(points, fallback):
-        return selected
-    return fallback
-
-
 class Plan(NamedTuple):
     states: list
     actions: list
@@ -178,110 +163,25 @@ class Plan(NamedTuple):
     total: int
 
 
-def rollout(path, initial, policy, old=None, start=0):
-    # Reuse the unchanged prefix when only policy[start] is mutated.
-    if old is None:
-        states, actions, costs = [initial], [], []
-        total = 0
-        start = 0
-    else:
-        states = old.states[: start + 1]
-        actions = old.actions[:start]
-        costs = old.costs[:start]
-        total = old.total
+def rollout(path, initial, policy):
+    """Evaluate the complete route from its starting state."""
+    states = [initial]
+    actions = []
+    costs = []
 
-    for i in range(start, len(policy)):
+    for i in range(len(policy)):
         following = path[i + 2] if i + 2 < len(path) else None
         action, cost, new = choose(path[i], path[i + 1], following, states[-1], policy[i])
         actions.append(action)
         costs.append(cost)
         states.append(new)
-        if old is None:
-            total += cost
-        else:
-            total += cost - old.costs[i]
-            # Once the state rejoins the old trajectory, all later choices are identical.
-            if new == old.states[i + 1]:
-                states.extend(old.states[i + 2 :])
-                actions.extend(old.actions[i + 1 :])
-                costs.extend(old.costs[i + 1 :])
-                break
-    return Plan(states, actions, costs, total)
+
+    return Plan(states, actions, costs, sum(costs))
 
 
-def local_search(path, initial, method, rng, steps, deadline):
-    policy = [-1] * (len(path) - 1)
-    current = rollout(path, initial, policy)
-    best = current
-    for step in range(steps):
-        if time.perf_counter() >= deadline:
-            break
-        i = rng.randrange(len(policy))
-        previous = policy[i]
-        proposed = rng.randrange(-1, len(initial) + 1)
-        if previous == proposed:
-            continue
-        policy[i] = proposed
-        if method == "delta":
-            candidate = rollout(path, initial, policy, old=current, start=i)
-        else:
-            candidate = rollout(path, initial, policy)
-        delta = candidate.total - current.total
-        accept = delta <= 0
-        if method == "anneal" and not accept:
-            # Geometric cooling; objective is the actual number of operations.
-            temperature = 35.0 * (0.3 / 35.0) ** (step / max(1, steps - 1))
-            accept = rng.random() < math.exp(-delta / temperature)
-        if accept:
-            current = candidate
-            if current.total < best.total:
-                best = current
-        else:
-            policy[i] = previous
-    return best
-
-
-class Node(NamedTuple):
-    cost: int
-    circles: tuple
-    parent: object
-    action: int
-
-
-def beam_search(path, initial, width, deadline):
-    baseline = rollout(path, initial, [-1] * (len(path) - 1))
-    beam = [Node(0, initial, None, -1)]
-    depth = 0
-    for i in range(len(path) - 1):
-        if time.perf_counter() >= deadline:
-            break
-        p, goal = path[i], path[i + 1]
-        following = path[i + 2] if i + 2 < len(path) else None
-        unique = {}
-        for node in beam:
-            for action in range(len(initial) + 1):
-                extra, new = transition(p, goal, node.circles, action)
-                cost = node.cost + extra
-                key = tuple(sorted(new))
-                if key not in unique or cost < unique[key].cost:
-                    unique[key] = Node(cost, new, node, action)
-        beam = heapq.nsmallest(
-            width,
-            unique.values(),
-            key=lambda node: 4 * node.cost
-            + (3 * estimate(goal, following, node.circles) if following else 0),
-        )
-        depth += 1
-
-    # Reconstruct the best prefix and greedily finish if the time limit cut us off.
-    node = beam[0]
-    prefix = []
-    while node.parent is not None:
-        prefix.append(node.action)
-        node = node.parent
-    policy = list(reversed(prefix)) + [-1] * (len(path) - 1 - depth)
-    plan = rollout(path, initial, policy)
-    return plan if plan.total < baseline.total else baseline
+# ==========================================================================
+# 4. Common input/output
+# ==========================================================================
 
 
 def walk(p, goal):
@@ -317,34 +217,29 @@ def emit_forward(path, plan, k, limit):
     return "\n".join([f"{a} {b}" for a, b in circles] + ops)
 
 
-def solve(method, backend, steps, width, seed, seconds):
+def solve(steps, width, seed, seconds):
     started = time.perf_counter()
     n, m, k, limit = map(int, sys.stdin.readline().split())
     forward = [tuple(map(int, sys.stdin.readline().split())) for _ in range(m + 1)]
     path = forward[::-1]
-    initial = initial_circles(path, k, backend)
-    deadline = started + seconds
-    if method == "greedy":
-        plan = rollout(path, initial, [-1] * m)
-    elif method == "beam":
-        plan = beam_search(path, initial, width, deadline)
-    else:
-        plan = local_search(path, initial, method, random.Random(seed), steps, deadline)
+
+    initial = initial_solution(path, k)
+    plan = optimize(path, initial, random.Random(seed), steps, width, started + seconds)
     print(emit_forward(path, plan, k, limit))
 
 
 def main():
+    if sys.argv[1:] == ["ONLINE_JUDGE"]:
+        return
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--method", choices=METHODS, default=METHOD)
-    parser.add_argument("--backend", choices=BACKENDS, default=BACKEND)
-    parser.add_argument("--steps", type=int, default=STEPS)
-    parser.add_argument("--width", type=int, default=WIDTH)
+    parser.add_argument("--steps", type=int, default=180)
+    parser.add_argument("--width", type=int, default=24)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--seconds", type=float, default=SECONDS)
+    parser.add_argument("--seconds", type=float, default=1.55)
     args = parser.parse_args()
     if args.steps < 0 or args.width < 1 or args.seconds <= 0:
         parser.error("steps >= 0, width >= 1 and seconds > 0 are required")
-    solve(args.method, args.backend, args.steps, args.width, args.seed, args.seconds)
+    solve(args.steps, args.width, args.seed, args.seconds)
 
 
 if __name__ == "__main__":

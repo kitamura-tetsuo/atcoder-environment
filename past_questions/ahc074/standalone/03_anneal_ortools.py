@@ -1,25 +1,94 @@
 # AI-assisted reusable example source:
 # https://github.com/kitamura-tetsuo/atcoder-environment/tree/main/past_questions/ahc074
-"""AHC074 educational comparison: five search methods, three assignment backends.
+"""AHC074: anneal / ortools — readable standalone example."""
 
-Only initial item patterns are used when designing sheets. Orders arrive online.
-The objective used for design is a proxy; the actual score is measured separately.
-"""
 import argparse
-from collections import deque
-from functools import lru_cache
-from itertools import combinations, permutations
-import heapq
 import math
 import random
 import sys
+from collections import deque
+from itertools import combinations, permutations
 
-# Change these constants when submitting a standalone version.
-METHOD = "anneal"
-BACKEND = "ortools"  # none, scipy, ortools
-STEPS = 8000
-BEAM_WIDTH = 24
-SEED = 42
+# ==========================================================================
+# 1. Initial solution (compare library backends)
+# ==========================================================================
+
+
+def initial_solution(cost):
+    # Solve the same minimum-cost assignment on a fixed bipartition.
+    from ortools.graph.python import linear_sum_assignment
+
+    m = len(cost) // 2
+    left = list(range(m))
+    right = list(range(m, 2 * m))
+    solver = linear_sum_assignment.SimpleLinearSumAssignment()
+    for i, a in enumerate(left):
+        for j, b in enumerate(right):
+            solver.add_arc_with_cost(i, j, cost[a][b])
+    if solver.solve() != solver.OPTIMAL:
+        raise RuntimeError("OR-Tools failed to find an optimal assignment")
+    return [(a, right[solver.right_mate(i)]) for i, a in enumerate(left)]
+
+
+# ==========================================================================
+# 2. Search algorithm (compare heuristic methods)
+# ==========================================================================
+
+
+def optimize(base, cost, rng, steps, width):
+    current = base[:]
+    score = evaluate(current, cost)
+
+    best, best_score = current[:], score
+
+    # Estimate a useful starting temperature using the same neighborhood.
+    changes = []
+    for _ in range(128):
+        i, j, p, q = proposal(current, rng)
+        candidate = current[:]
+        candidate[i], candidate[j] = p, q
+        changes.append(abs(evaluate(candidate, cost) - score))
+    t0 = max(1, sorted(changes)[len(changes) // 2])
+    t1 = max(1, t0 * 0.01)
+
+    for step in range(steps):
+        # Reconnect two pairs.
+        i, j, p, q = proposal(current, rng)
+        candidate = current[:]
+        candidate[i], candidate[j] = p, q
+
+        # Re-evaluate every pair.
+        new_score = evaluate(candidate, cost)
+        delta = new_score - score
+
+        # Cool the temperature and sometimes accept worsening moves.
+        temperature = t0 * (t1 / t0) ** (step / max(1, steps - 1))
+        if delta <= 0 or rng.random() < math.exp(-delta / temperature):
+            current, score = candidate, new_score
+            if score < best_score:
+                best, best_score = current[:], score
+
+    return best
+
+
+def proposal(pairs, rng):
+    """Reconnect two disjoint pairs in one of the other two ways."""
+    i, j = rng.sample(range(len(pairs)), 2)
+    a, b = pairs[i]
+    c, d = pairs[j]
+    if rng.randrange(2):
+        c, d = d, c
+    return i, j, normalize_pair(a, c), normalize_pair(b, d)
+
+
+def normalize_pair(a, b):
+    return (a, b) if a < b else (b, a)
+
+
+# ==========================================================================
+# 3. Common problem model and evaluation
+# ==========================================================================
+
 SCALE = 10000
 
 # A block consists of two windows and six sheets.
@@ -29,6 +98,10 @@ FULL = ((0, 0), (0, 1), (1, 0), (1, 1))
 TEMPLATES = tuple(pair + SINGLETONS for pair in combinations(FULL, 2))
 STATES = tuple(permutations(range(6)))
 STATE_ID = {s: i for i, s in enumerate(STATES)}
+
+
+def evaluate(pairs, cost):
+    return sum(cost[a][b] for a, b in pairs)
 
 
 def display(state, sheets):
@@ -57,7 +130,7 @@ def build_policy(sheets):
         colors.append(color)
         for k in visible:
             old = state.index(k)
-            rest = state[:old] + state[old + 1:]
+            rest = state[:old] + state[old + 1 :]
             for d in range(6):
                 if d == old:
                     continue
@@ -77,7 +150,7 @@ def build_policy(sheets):
         while q:
             dest = q.popleft()
             visited.append(dest)
-            for src, k, d in reverse[dest]:
+            for src, _, _ in reverse[dest]:
                 if dist[src] == -1:
                     dist[src] = dist[dest] + 1
                     q.append(src)
@@ -116,8 +189,9 @@ def build_policy(sheets):
         target = rng.randrange(4)
         while policies[target][state] is not None:
             _, _, state = policies[target][state]
-    transition = [[round(SCALE * sums[a][b] / max(1, counts[a]))
-                   for b in range(4)] for a in range(4)]
+    transition = [
+        [round(SCALE * sums[a][b] / max(1, counts[a])) for b in range(4)] for a in range(4)
+    ]
     assert all(counts)
     return policies, transition
 
@@ -126,220 +200,41 @@ def pair_costs(patterns, transitions):
     """For each pair of windows, choose the best of six sheet templates."""
     n = len(patterns[0])
     p = len(patterns)
-    masks = [sum((row[j] == '1') << i for i, row in enumerate(patterns))
-             for j in range(n)]
+    masks = [sum((row[j] == "1") << i for i, row in enumerate(patterns)) for j in range(n)]
     ones = [m.bit_count() for m in masks]
     cost = [[0] * n for _ in range(n)]
     template = [[0] * n for _ in range(n)]
     for i in range(n):
         for j in range(i + 1, n):
             both = (masks[i] & masks[j]).bit_count()
-            cnt = (p - ones[i] - ones[j] + both,
-                   ones[j] - both, ones[i] - both, both)
+            cnt = (p - ones[i] - ones[j] + both, ones[j] - both, ones[i] - both, both)
             # The next order is uniform among the P-1 other items.
             # Diagonal display costs are zero, even for different items.
-            weights = [(a, b, cnt[a] * cnt[b])
-                       for a in range(4) for b in range(4) if a != b]
-            best, t = min((sum(w * tr[a][b] for a, b, w in weights), k)
-                          for k, tr in enumerate(transitions))
+            weights = [(a, b, cnt[a] * cnt[b]) for a in range(4) for b in range(4) if a != b]
+            best, t = min(
+                (sum(w * tr[a][b] for a, b, w in weights), k) for k, tr in enumerate(transitions)
+            )
             cost[i][j] = cost[j][i] = best
             # Store templates in the orientation i < j.
             template[i][j] = t
     return cost, template
 
 
-def normalize_pair(a, b):
-    return (a, b) if a < b else (b, a)
-
-
-def evaluate(pairs, cost):
-    return sum(cost[a][b] for a, b in pairs)
-
-
-def greedy(cost):
-    n = len(cost)
-    edges = sorted((cost[i][j], i, j)
-                   for i in range(n) for j in range(i + 1, n))
-    used = set()
-    pairs = []
-    for _, a, b in edges:
-        if a not in used and b not in used:
-            used.update((a, b))
-            pairs.append((a, b))
-    return pairs
-
-
-def linear_assignment(cost, backend):
-    """Minimum-cost assignment on a fixed bipartition."""
-    m = len(cost) // 2
-    left = list(range(m))
-    right = list(range(m, 2 * m))
-    if backend == "scipy":
-        from scipy.optimize import linear_sum_assignment
-        matrix = [[cost[i][j] for j in right] for i in left]
-        rows, cols = linear_sum_assignment(matrix)
-        result = [(left[int(i)], right[int(j)]) for i, j in zip(rows, cols)]
-    elif backend == "ortools":
-        from ortools.graph.python import linear_sum_assignment
-        solver = linear_sum_assignment.SimpleLinearSumAssignment()
-        for i, a in enumerate(left):
-            for j, b in enumerate(right):
-                solver.add_arc_with_cost(i, j, cost[a][b])
-        if solver.solve() != solver.OPTIMAL:
-            raise RuntimeError("OR-Tools failed to find an optimal assignment")
-        result = [(a, right[solver.right_mate(i)]) for i, a in enumerate(left)]
-    else:
-        raise ValueError(backend)
-    return result
-
-
-def initial_solution(cost, backend):
-    if backend != "none":
-        return linear_assignment(cost, backend)
-    return greedy(cost)
-
-
-def proposal(pairs, rng):
-    """Reconnect two disjoint pairs in one of the other two ways."""
-    i, j = rng.sample(range(len(pairs)), 2)
-    a, b = pairs[i]
-    c, d = pairs[j]
-    if rng.randrange(2):
-        c, d = d, c
-    return i, j, normalize_pair(a, c), normalize_pair(b, d)
-
-
-def hill_climb(base, cost, rng, steps):
-    current = base[:]
-    score = evaluate(current, cost)
-    for _ in range(steps):
-        i, j, p, q = proposal(current, rng)
-        candidate = current[:]
-        candidate[i], candidate[j] = p, q
-        new_score = evaluate(candidate, cost)
-        if new_score < score:
-            current, score = candidate, new_score
-    return current
-
-
-def hill_climb_delta(base, cost, rng, steps):
-    current = base[:]
-    score = evaluate(current, cost)
-    for _ in range(steps):
-        i, j, p, q = proposal(current, rng)
-        a, b = current[i]
-        c, d = current[j]
-        delta = (cost[p[0]][p[1]] + cost[q[0]][q[1]]
-                 - cost[a][b] - cost[c][d])
-        if delta < 0:
-            current[i], current[j] = p, q
-            score += delta
-    assert score == evaluate(current, cost)
-    return current
-
-
-def simulated_annealing(base, cost, rng, steps):
-    current = base[:]
-    score = evaluate(current, cost)
-    best, best_score = current[:], score
-    # Scale the temperature to the typical change of the actual proxy.
-    changes = []
-    for _ in range(128):
-        i, j, p, q = proposal(current, rng)
-        a, b = current[i]
-        c, d = current[j]
-        changes.append(abs(cost[p[0]][p[1]] + cost[q[0]][q[1]]
-                           - cost[a][b] - cost[c][d]))
-    t0 = max(1, sorted(changes)[len(changes) // 2])
-    t1 = max(1, t0 * 0.01)
-    for step in range(steps):
-        t = t0 * (t1 / t0) ** (step / max(1, steps - 1))
-        i, j, p, q = proposal(current, rng)
-        candidate = current[:]
-        candidate[i], candidate[j] = p, q
-        new_score = evaluate(candidate, cost)
-        delta = new_score - score
-        if delta <= 0 or rng.random() < math.exp(-delta / t):
-            current, score = candidate, new_score
-            if score < best_score:
-                best, best_score = current[:], score
-    return best
-
-
-def beam_search(base, cost, width):
-    n = len(cost)
-    all_mask = (1 << n) - 1
-    neighbors = [sorted((j for j in range(n) if j != i), key=cost[i].__getitem__)
-                 for i in range(n)]
-
-    @lru_cache(maxsize=None)
-    def lower_bound(mask):
-        # Every remaining vertex must be paired once; each edge is counted twice.
-        total = 0
-        bits = mask
-        while bits:
-            bit = bits & -bits
-            i = bit.bit_length() - 1
-            j = next(j for j in neighbors[i] if mask & (1 << j))
-            total += cost[i][j]
-            bits ^= bit
-        return total // 2
-
-    incumbent = evaluate(base, cost)
-    best = base[:]
-    # Each state stores the remaining windows, exact cost, and chosen pairs.
-    beam = [(all_mask, 0, ())]
-    for _ in range(n // 2):
-        expanded = {}
-        for mask, score, pairs in beam:
-            i = (mask & -mask).bit_length() - 1
-            js = [j for j in neighbors[i] if mask & (1 << j)][:8]
-            for j in js:
-                rest = mask ^ (1 << i) ^ (1 << j)
-                new_score = score + cost[i][j]
-                rank = new_score + lower_bound(rest)
-                if rank >= incumbent:
-                    continue
-                new_pairs = pairs + (normalize_pair(i, j),)
-                if rest == 0:
-                    incumbent, best = new_score, list(new_pairs)
-                    continue
-                old = expanded.get(rest)
-                if old is None or new_score < old[1]:
-                    expanded[rest] = (rank, new_score, new_pairs)
-        beam = [(mask, score, pairs) for mask, (_, score, pairs) in
-                heapq.nsmallest(width, expanded.items(), key=lambda item: item[1][0])]
-        if not beam:
-            break
-    return best
-
-
-def optimize(cost, method, backend, steps, width, seed):
-    base = initial_solution(cost, backend)
-    rng = random.Random(seed)
-    if method == "greedy":
-        return base
-    if method == "hill":
-        return hill_climb(base, cost, rng, steps)
-    if method == "anneal":
-        return simulated_annealing(base, cost, rng, steps)
-    if method == "beam":
-        return beam_search(base, cost, width)
-    if method == "delta":
-        return hill_climb_delta(base, cost, rng, steps)
-    raise ValueError(method)
+# ==========================================================================
+# 4. Common input/output
+# ==========================================================================
 
 
 class Solver:
-    def __init__(self, patterns, method=METHOD, backend=BACKEND, steps=STEPS,
-                 width=BEAM_WIDTH, seed=SEED):
+    def __init__(self, patterns, steps, width, seed):
         self.patterns = patterns
         self.n = len(patterns[0])
         assert self.n == 64, "This educational implementation targets the official dimensions"
         tables = [build_policy(sheets) for sheets in TEMPLATES]
         self.policies = [t[0] for t in tables]
         cost, template = pair_costs(patterns, [t[1] for t in tables])
-        pairs = optimize(cost, method, backend, steps, width, seed)
+        base = initial_solution(cost)
+        pairs = optimize(base, cost, random.Random(seed), steps, width)
         assert sorted(x for pair in pairs for x in pair) == list(range(self.n))
         self.proxy = evaluate(pairs, cost) / (SCALE * len(patterns) * (len(patterns) - 1))
         self.blocks = [(a, b, template[a][b]) for a, b in pairs]
@@ -371,11 +266,11 @@ class Solver:
         return ops
 
 
-def solve(method=METHOD, backend=BACKEND, steps=STEPS, width=BEAM_WIDTH, seed=SEED):
+def solve(steps, width, seed):
     n, k, p, r = map(int, input().split())
     assert (n, k, p, r) == (64, 192, 256, 1024)
     patterns = [input().strip() for _ in range(p)]
-    solver = Solver(patterns, method, backend, steps, width, seed)
+    solver = Solver(patterns, steps, width, seed)
     print("\n".join(solver.sheets), flush=True)
     for _ in range(r):
         line = sys.stdin.readline()
@@ -387,15 +282,16 @@ def solve(method=METHOD, backend=BACKEND, steps=STEPS, width=BEAM_WIDTH, seed=SE
         sys.stdout.flush()
 
 
-if __name__ == "__main__":
-    # AtCoder may execute this invocation during its compilation stage.
+def main():
     if sys.argv[1:] == ["ONLINE_JUDGE"]:
-        sys.exit(0)
+        return
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--method", choices=("greedy", "hill", "anneal", "beam", "delta"), default=METHOD)
-    parser.add_argument("--backend", choices=("none", "scipy", "ortools"), default=BACKEND)
-    parser.add_argument("--steps", type=int, default=STEPS)
-    parser.add_argument("--width", type=int, default=BEAM_WIDTH)
-    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--steps", type=int, default=8000)
+    parser.add_argument("--width", type=int, default=24)
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
-    solve(args.method, args.backend, args.steps, args.width, args.seed)
+    solve(args.steps, args.width, args.seed)
+
+
+if __name__ == "__main__":
+    main()
