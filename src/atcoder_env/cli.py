@@ -34,6 +34,7 @@ from atcoder_env.harness import (
     stress,
     test_samples,
 )
+from atcoder_env.input_template import generate_input_template
 from atcoder_env.judge_runtime import check_judge_runtime
 from atcoder_env.official_corpus import is_heuristic
 from atcoder_env.runner import run_program
@@ -370,12 +371,15 @@ def main(argv: list[str] | None = None) -> int:
                         logger.warning(
                             "Bundled input corpus was not imported; official generation and scoring are ready."
                         )
+                else:
+                    generate_input_template(config, html=tools.statement_path.read_bytes())
                 logger.info(
                     "AHC tools are ready. Implement main.py, then use ac test / ac stress / ac bench."
                 )
                 return 0
             download_samples(config)
             if args.no_constraints or args.template != "array":
+                generate_input_template(config)
                 logger.info("Edit cases.py to match this problem's format and constraints.")
                 return 0
             from atcoder_env.constraints import import_constraints

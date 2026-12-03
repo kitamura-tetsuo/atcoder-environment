@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from atcoder_env import cli, constraints
+
 URL = "https://atcoder.jp/contests/abc001/tasks/abc001_1"
 
 
@@ -85,15 +87,29 @@ def test_new_never_overwrites_existing_solution(tmp_path: Path) -> None:
     assert not (destination / "brute.py").exists()
 
 
-def test_prepare_existing_empty_cwd_downloads_only_samples(tmp_path: Path) -> None:
+def test_prepare_existing_empty_cwd_downloads_samples_and_input_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     env = fake_external_tools(tmp_path)
     destination = tmp_path / "workspace"
     destination.mkdir()
-    result = invoke(destination, "prepare", URL, "--directory", ".", "--no-constraints", env=env)
-    assert result.returncode == 0, result.stdout + result.stderr
+    monkeypatch.chdir(destination)
+    monkeypatch.setenv("PATH", env["PATH"])
+    monkeypatch.setattr(
+        constraints,
+        "fetch_statement",
+        lambda url: b'<span class="lang-en"><section><h3>Constraints</h3>'
+        b"<ul><li>All input values are integers.</li></ul></section>"
+        b"<section><h3>Input</h3><pre><var>A</var> <var>B</var>\n</pre>"
+        b"</section></span>",
+    )
+    assert cli.main(["prepare", URL, "--directory", ".", "--no-constraints"]) == 0
     assert (destination / "test" / "sample-1.in").read_text() == "1 2\n"
     assert (destination / "test" / "sample-1.out").read_text() == "3\n"
-    assert "NotImplementedError" in (destination / "main.py").read_text()
+    source = (destination / "main.py").read_text()
+    assert "a, b = li()" in source
+    assert "NotImplementedError" not in source
+    assert not (destination / "constraints.toml").exists()
 
 
 def test_invalid_url_is_rejected_without_creating_target(tmp_path: Path) -> None:
@@ -159,9 +175,7 @@ def test_samples_save_actual_stderr_and_dual_logs(tmp_path: Path) -> None:
 
 def test_template_generates_drafts_without_overwriting_source(tmp_path: Path) -> None:
     env = fake_external_tools(tmp_path)
-    created = invoke(
-        tmp_path, "prepare", URL, "--directory", "problem", "--no-constraints", env=env
-    )
+    created = invoke(tmp_path, "new", URL, "--directory", "problem", env=env)
     assert created.returncode == 0, created.stdout + created.stderr
     root = tmp_path / "problem"
     source = root / "main.py"
@@ -178,11 +192,11 @@ def test_template_generates_drafts_without_overwriting_source(tmp_path: Path) ->
 
 def test_download_conflict_preserves_existing_samples(tmp_path: Path) -> None:
     env = fake_external_tools(tmp_path)
-    created = invoke(
-        tmp_path, "prepare", URL, "--directory", "problem", "--no-constraints", env=env
-    )
+    created = invoke(tmp_path, "new", URL, "--directory", "problem", env=env)
     assert created.returncode == 0, created.stdout + created.stderr
     root = tmp_path / "problem"
+    downloaded = invoke(tmp_path, "download", "problem", env=env)
+    assert downloaded.returncode == 0, downloaded.stdout + downloaded.stderr
     sample = root / "test" / "sample-1.in"
     sample.write_text("user case\n")
     result = invoke(tmp_path, "download", "problem", env=env)

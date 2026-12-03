@@ -5,10 +5,10 @@
 import sys
 from typing import NamedTuple
 
-# 再帰上限の引き上げ（PyPy/CPython 共通でよく使う設定）
+# Increase the recursion limit for PyPy and CPython.
 sys.setrecursionlimit(10**7)
 
-# 高速入力
+# Fast input.
 input = sys.stdin.readline
 
 
@@ -30,7 +30,7 @@ def li() -> list[int]:
 
 def solve() -> str:
     # TODO: Parse the problem input and implement the optimized solution.
-    raise NotImplementedError("Implement main.py for this problem before testing.")
+    return ""
 
 
 if __name__ == "__main__":
