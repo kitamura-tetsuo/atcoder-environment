@@ -288,16 +288,31 @@ def _array(op, env, chooser):
         raise ValueError("Array generation violated its domain")
     if op.get("name"):
         env[op["name"] + "_sum"] = sum(values)
+    if op.get("last_name"):
+        if not values:
+            raise ValueError("Cannot reference the last element of an empty array")
+        env[op["last_name"]] = values[-1]
     return " ".join(map(str, values))
 
 
 def _unique_pairs(op, env, chooser):
     n = _count(op["n"], env)
     h, w = evaluate(op["h"], env), evaluate(op["w"], env)
+
+    def render(u, v, i):
+        if not op.get("fields"):
+            return f"{u} {v}"
+        # Additional row fields (e.g. weights) share the pair's local scope.
+        scope = env.copy()
+        for name, value in zip(op.get("names", ()), (u, v), strict=False):
+            scope[name] = value
+        extra = [_scalar(field, scope, chooser, None, None, i, n) for field in op.get("fields", ())]
+        return " ".join([str(u), str(v), *extra])
+
     if op.get("triangle"):
         # Sample ranks in the strict upper triangle without allocating N² pairs.
         width = h * (h - 1) // 2
-        for rank in chooser.sample(width, n):
+        for i, rank in enumerate(chooser.sample(width, n)):
             left, right = 0, h - 1
             while left + 1 < right:
                 mid = (left + right) // 2
@@ -306,10 +321,10 @@ def _unique_pairs(op, env, chooser):
                 else:
                     right = mid
             offset = rank - left * (2 * h - left - 1) // 2
-            yield f"{left + 1} {left + 2 + offset}"
+            yield render(left + 1, left + 2 + offset, i)
     else:
-        for rank in chooser.sample(h * w, n):
-            yield f"{rank // w + 1} {rank % w + 1}"
+        for i, rank in enumerate(chooser.sample(h * w, n)):
+            yield render(rank // w + 1, rank % w + 1, i)
 
 
 def _tree(op, env, chooser):

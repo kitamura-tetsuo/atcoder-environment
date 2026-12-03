@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from functools import lru_cache
 from importlib.resources import files
 
@@ -34,7 +35,10 @@ def lookup(english: Tag, url: str, *, max_size: int) -> StructuredConstraints | 
     except ValueError:
         return None
     recipe = catalog().get(task)
-    if recipe is None or contest != task.split("_")[0]:
+    # ADT reuses original ABC task identifiers. The complete English
+    # statement must still match the reviewed fingerprint below.
+    is_adt = re.fullmatch(r"adt_(?:all|easy|medium|hard)_\d{8}_\d+", contest) is not None
+    if recipe is None or (contest != task.split("_")[0] and not is_adt):
         return None
     if statement_digest(english) != recipe["statement_sha256"]:
         return None
