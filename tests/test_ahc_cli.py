@@ -15,12 +15,23 @@ URL = "https://atcoder.jp/contests/ahc073/tasks/ahc073_a"
 
 def test_prepare_without_constraints_still_builds_tools(tmp_path, monkeypatch):
     seen = []
-    monkeypatch.setattr(ahc_tools, "prepare_tools", lambda config: seen.append(config))
+    statement = tmp_path / "statement.html"
+    statement.write_text(
+        '<span class="lang-en"><section><h3>Constraints</h3>'
+        "<ul><li>All input values are integers.</li></ul></section>"
+        "<section><h3>Input</h3><pre><var>N</var>\n</pre></section></span>"
+    )
+
+    def prepare(config):
+        seen.append(config)
+        return SimpleNamespace(statement_path=statement)
+
+    monkeypatch.setattr(ahc_tools, "prepare_tools", prepare)
     root = tmp_path / "problem"
     assert main(["prepare", URL, "-d", str(root), "--no-constraints"]) == 0
     assert len(seen) == 1 and seen[0].url == URL
     assert seen[0].root == root
-    assert (root / "main.py").is_file()
+    assert "    n = ii()" in (root / "main.py").read_text()
 
 
 def test_prepare_retry_preserves_all_user_source_and_configuration(tmp_path, monkeypatch):
@@ -34,12 +45,14 @@ def test_prepare_retry_preserves_all_user_source_and_configuration(tmp_path, mon
         (root / name).write_text(source)
     originals = {path.name: path.read_bytes() for path in root.iterdir() if path.is_file()}
     attempts = []
+    statement = tmp_path / "statement.html"
+    statement.write_text('<span class="lang-en"></span>')
 
     def prepare(config):
         attempts.append(config)
         if len(attempts) == 1:
             raise ValueError("Simulated Cargo build failure")
-        return SimpleNamespace()
+        return SimpleNamespace(statement_path=statement)
 
     monkeypatch.setattr(ahc_tools, "prepare_tools", prepare)
     assert main(["prepare", URL, "-d", str(root)]) == 2

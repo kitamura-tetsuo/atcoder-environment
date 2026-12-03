@@ -37,7 +37,9 @@ def test_offline_cli_import_uses_live_format_and_snapshots_configuration(tmp_pat
     assert report["spec"]["min_distinct"] == 2
     assert report["statement_sha256"] == hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     assert (folder / "statement.html").read_bytes() == FIXTURE.read_bytes()
-    assert (root / "main.py").read_bytes() == main_before
+    assert (root / "main.py").read_bytes() != main_before
+    assert "    n = ii()\n    c = li()" in (root / "main.py").read_text()
+    assert report["input_code"]["status"] == "INSTALLED"
     assert (root / "brute.py").read_bytes() == brute_before
     with case_module(root) as module:
         for colors in module.edge_cases():
@@ -70,6 +72,8 @@ def test_unknown_clause_never_installs_partial_generator(tmp_path: Path) -> None
     folder, report = report_for(root)
     assert report["status"] == "UNSUPPORTED"
     assert report["unsupported"]
+    assert report["input_code"]["status"] == "INSTALLED"
+    assert "    n = ii()\n    c = li()" in (root / "main.py").read_text()
     assert not (root / "constraints.toml").exists()
     assert not (folder / "cases.py").exists()
     assert (root / "cases.py").read_bytes() != before
@@ -130,15 +134,24 @@ def test_prepare_imports_constraints_after_samples_and_reports_incomplete_work(
     assert (root / "constraints.toml").exists() == supported
 
 
-def test_prepare_can_explicitly_skip_constraint_fetch(tmp_path: Path, monkeypatch) -> None:
+def test_prepare_can_skip_constraints_while_generating_input(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "problem"
     monkeypatch.setattr(cli, "download_samples", lambda config: 0)
+    fetched = []
 
-    def unexpected_fetch(url):
-        pytest.fail("--no-constraints must avoid fetching the task page")
+    def fetch(url):
+        fetched.append(url)
+        return FIXTURE.read_bytes()
 
-    monkeypatch.setattr(constraints, "fetch_statement", unexpected_fetch)
+    monkeypatch.setattr(constraints, "fetch_statement", fetch)
+    monkeypatch.setattr(
+        constraints,
+        "import_constraints",
+        lambda *args, **kwargs: pytest.fail("--no-constraints must skip constraint analysis"),
+    )
     assert cli.main(["prepare", URL, "-d", str(root), "--no-constraints"]) == 0
+    assert fetched == [URL]
+    assert "    n = ii()\n    c = li()" in (root / "main.py").read_text()
     assert not (root / "constraints.toml").exists()
     assert not (root / ".ac" / "constraints").exists()
 

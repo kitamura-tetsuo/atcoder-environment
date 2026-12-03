@@ -159,11 +159,20 @@ def test_prepare_uses_same_canonical_url_mapping(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen = []
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        return HTML_FIXTURE.read_bytes()
+
     monkeypatch.setattr(
         cli, "download_samples", lambda config: seen.append((config.root, config.url)) or 0
     )
+    monkeypatch.setattr(constraints, "fetch_statement", fetch)
     assert cli.main(["prepare", VARIANT_URL, "--no-constraints"]) == 0
     assert seen == [(canonical_workspace(tmp_path), URL)]
+    assert fetched == [URL]
+    assert "    n = ii()\n    c = li()" in (canonical_workspace(tmp_path) / "main.py").read_text()
 
 
 def test_blank_stored_url_is_supplied_for_call_without_rewriting_user_config(

@@ -26,6 +26,7 @@ from atcoder_env.config import Config
 from atcoder_env.constraint_parser import ConstraintAnalysis, analyze_statement
 from atcoder_env.external import SOURCE_URL, task_parts
 from atcoder_env.graph_constraints import GraphConstraints
+from atcoder_env.input_template import generate_input_template
 from atcoder_env.official_corpus import (
     download_archive,
     install_corpus,
@@ -280,6 +281,9 @@ def import_constraints(
                 source_task_url = f"https://atcoder.jp/contests/{contest}/tasks/{contest}_a"
                 html = fetch_statement(source_task_url)
                 (folder / "source-statement.html").write_bytes(html)
+            report["input_code"] = generate_input_template(
+                config, url=source_task_url, html=html, folder=folder / "input"
+            )
             source, interactive = official_archive(html, source_task_url)
             if tools_zip is not None:
                 if tools_zip.stat().st_size > 64 * 1024 * 1024:
@@ -309,6 +313,9 @@ def import_constraints(
             return 0
         if tools_zip is not None:
             raise ValueError("--tools-zip is only for AHC official input archives")
+        report["input_code"] = generate_input_template(
+            config, url=url, html=html, folder=folder / "input"
+        )
         analysis = analyze_statement(html, url, max_size=max_size)
         report.update(
             input_format=analysis.input_format,

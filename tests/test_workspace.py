@@ -63,8 +63,13 @@ def test_create_workspace_and_escape_problem_url(tmp_path):
             check=False,
             timeout=5,
         )
-        assert result.returncode != 0
-        assert "NotImplementedError" in result.stderr
+        if name == "main.py":
+            assert result.returncode == 0, result.stderr
+            assert result.stdout == ""
+            assert "NotImplementedError" not in text
+        else:
+            assert result.returncode != 0
+            assert "NotImplementedError" in result.stderr
 
 
 def test_refuse_existing_contents_without_overwrite(tmp_path):
