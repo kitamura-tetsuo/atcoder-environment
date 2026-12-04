@@ -2481,5 +2481,148 @@
         "subtract": {}
       }
     ]
+  },
+  "abc305_d": {
+    "statement_sha256": "9365f157585203d4bd61a4a327864fca030fd283c2312f63ae9cbe3de5a4690c",
+    "size_name": "N",
+    "size_min": 3,
+    "size_max": 199999,
+    "primary_step": 2,
+    "steps": [
+      {
+        "op": "line",
+        "fields": [
+          {
+            "name": "N",
+            "lo": 3,
+            "hi": 199999,
+            "count": true,
+            "step": 2
+          }
+        ]
+      },
+      {
+        "op": "array",
+        "name": "A",
+        "n": "N",
+        "lo": 0,
+        "hi": 1000000000,
+        "mode": "increasing",
+        "prefix": [
+          0
+        ],
+        "last_name": "A_last"
+      },
+      {
+        "op": "line",
+        "fields": [
+          {
+            "name": "Q",
+            "lo": 1,
+            "hi": 200000,
+            "count": true
+          }
+        ]
+      },
+      {
+        "op": "rows",
+        "n": "Q",
+        "variants": [
+          [
+            {
+              "name": "l",
+              "lo": 0,
+              "hi": "A_last"
+            },
+            {
+              "name": "r",
+              "lo": "l",
+              "hi": "A_last"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "abc307_f": {
+    "statement_sha256": "cfd66cbfa7fd321db59c13bc08b99fdaf6b1f1a616dbd44cc5f75efaae0f85d4",
+    "size_name": "N",
+    "size_min": 1,
+    "size_max": 300000,
+    "primary_step": 1,
+    "steps": [
+      {
+        "op": "line",
+        "fields": [
+          {
+            "name": "N",
+            "lo": 1,
+            "hi": 300000,
+            "count": true
+          },
+          {
+            "name": "M",
+            "lo": 0,
+            "hi": "min(300000,N*(N-1)//2)",
+            "count": true
+          }
+        ]
+      },
+      {
+        "op": "unique_pairs",
+        "n": "M",
+        "h": "N",
+        "w": "N",
+        "triangle": true,
+        "names": [
+          "U",
+          "V"
+        ],
+        "fields": [
+          {
+            "name": "W",
+            "lo": 1,
+            "hi": 1000000000
+          }
+        ]
+      },
+      {
+        "op": "line",
+        "fields": [
+          {
+            "name": "K",
+            "lo": 1,
+            "hi": "N",
+            "count": true
+          }
+        ]
+      },
+      {
+        "op": "array",
+        "name": "A",
+        "n": "K",
+        "lo": 1,
+        "hi": "N",
+        "mode": "increasing"
+      },
+      {
+        "op": "line",
+        "fields": [
+          {
+            "name": "D",
+            "lo": 1,
+            "hi": 300000,
+            "count": true
+          }
+        ]
+      },
+      {
+        "op": "array",
+        "name": "X",
+        "n": "D",
+        "lo": 1,
+        "hi": 1000000000
+      }
+    ]
   }
 }

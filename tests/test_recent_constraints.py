@@ -50,9 +50,12 @@ def test_each_reviewed_schema_roundtrip_and_generators(task, tmp_path):
         assert model.serialize(case).strip()
 
 
-def test_catalog_is_exactly_the_reviewed_abc_range():
-    assert len(catalog()) == 63
-    assert {name[:6] for name in catalog()} == {f"abc{i}" for i in range(476, 486)}
+def test_catalog_covers_the_reviewed_abc_range_and_older_tasks():
+    older_tasks = {"abc305_d", "abc307_f"}
+    assert older_tasks <= set(catalog())
+    recent_tasks = set(catalog()) - older_tasks
+    assert len(recent_tasks) == 63
+    assert {name[:6] for name in recent_tasks} == {f"abc{i}" for i in range(476, 486)}
 
 
 def statement(fmt, clauses):
